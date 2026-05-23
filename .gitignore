@@ -1,0 +1,5 @@
+/.stm32env
+/.vscode
+/build
+/openocd.cfg
+/TouchGFX
