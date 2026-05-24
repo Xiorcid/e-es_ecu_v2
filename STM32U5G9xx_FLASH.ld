@@ -40,8 +40,8 @@ ENTRY(Reset_Handler)
 /* Memories definition */
 MEMORY
 {
-  VRAM (xrw)  : ORIGIN = 0x20000000, LENGTH = 768K
-  RAM (xrw)   : ORIGIN = 0x200C0000, LENGTH = 2240K
+  VRAM (xrw)  : ORIGIN = 0x20000000, LENGTH = 1500K
+  RAM (xrw)   : ORIGIN = 0x20177000, LENGTH = 1508K
   SRAM4 (xrw) : ORIGIN = 0x28000000, LENGTH = 16K
   FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 4096K
 }

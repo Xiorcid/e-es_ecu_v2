@@ -21,7 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <string.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -54,7 +54,7 @@ LTDC_HandleTypeDef hltdc;
 
 /* USER CODE BEGIN PV */
 __attribute__((section(".framebuffer"), aligned(64)))
-uint16_t fb[FB_WIDTH][FB_HEIGHT];
+uint32_t fb[FB_HEIGHT][FB_WIDTH];
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -74,6 +74,52 @@ static void MX_I2C1_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+/* Private define ------------------------------------------------------------*/
+#define RPI_DISP_I2C_ADDR  (0x45 << 1) // 0x8A
+#define RPI_REG_POWER      0x04
+#define RPI_REG_BACKLIGHT  0x86
+
+/* Function to enable RPi screen backlight */
+void Enable_RPi_Backlight(void)
+{
+    uint8_t power_on = 0x01;  // Bit 0 = 1 (Power On)
+    uint8_t brightness = 0xFF; // 255 = Max brightness
+
+    // 1. Turn on the display's internal power regulators
+    if (HAL_I2C_Mem_Write(&hi2c1, RPI_DISP_I2C_ADDR, RPI_REG_POWER, I2C_MEMADD_SIZE_8BIT, &power_on, 1, 100) != HAL_OK)
+    {
+        // Handle I2C Error (e.g., print a debug message)
+    }
+
+    HAL_Delay(50); // Give the panel a moment to power up
+
+    // 2. Set backlight brightness to maximum
+    if (HAL_I2C_Mem_Write(&hi2c1, RPI_DISP_I2C_ADDR, RPI_REG_BACKLIGHT, I2C_MEMADD_SIZE_8BIT, &brightness, 1, 100) != HAL_OK)
+    {
+        // Handle I2C Error
+    }
+}
+
+static uint32_t SetPanelConfig(void)
+{
+ if (HAL_DSI_Start(&hdsi) != HAL_OK) return 1;
+
+  HAL_Delay(10);
+
+  // 1. Send DCS "Exit Sleep Mode" (0x11)
+  HAL_DSI_ShortWrite(&hdsi, 0, DSI_DCS_SHORT_PKT_WRITE_P0, 0x11, 0x00);
+  HAL_Delay(120); // The panel needs time to wake up its internal power circuits
+
+  // 2. Send DCS "Set Display On" (0x29)
+  HAL_DSI_ShortWrite(&hdsi, 0, DSI_DCS_SHORT_PKT_WRITE_P0, 0x29, 0x00);
+  HAL_Delay(10);
+
+  Enable_RPi_Backlight();
+  HAL_Delay(10);
+
+  return 0;
+}
 
 /* USER CODE END 0 */
 
@@ -107,7 +153,7 @@ int main(void)
   PeriphCommonClock_Config();
 
   /* USER CODE BEGIN SysInit */
-
+HAL_Delay(500);
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -119,7 +165,26 @@ int main(void)
   MX_FDCAN1_Init();
   MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
-  hltdc.LayerCfg[0].FBStartAdress = (uint32_t)fb;
+  // hltdc.LayerCfg[0].FBStartAdress = (uint32_t)fb;
+  HAL_LTDC_SetAddress(&hltdc, (uint32_t)fb, 0);
+
+  if(SetPanelConfig() != 0)
+  {
+    Error_Handler();
+  }
+  // __HAL_LTDC_ENABLE(&hltdc);
+
+  for (int x = 0; x < FB_WIDTH; x++) {
+      for (int y = 0; y < FB_HEIGHT; y++) {
+          if (x < FB_WIDTH / 3) {
+              fb[y][x] = 0xFFFF0000; // RGB565 Solid Red
+          } else if (x < (FB_WIDTH / 3) * 2) {
+              fb[y][x] = 0xFF00FF00; // RGB565 Solid Green
+          } else {
+              fb[y][x] = 0xFF0000FF; // RGB565 Solid Blue
+          }
+      }
+  }
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -205,7 +270,7 @@ void PeriphCommonClock_Config(void)
   PeriphClkInit.PLL3.PLL3N = 125;
   PeriphClkInit.PLL3.PLL3P = 8;
   PeriphClkInit.PLL3.PLL3Q = 2;
-  PeriphClkInit.PLL3.PLL3R = 24;
+  PeriphClkInit.PLL3.PLL3R = 15;
   PeriphClkInit.PLL3.PLL3RGE = RCC_PLLVCIRANGE_0;
   PeriphClkInit.PLL3.PLL3FRACN = 0;
   PeriphClkInit.PLL3.PLL3ClockOut = RCC_PLL3_DIVP|RCC_PLL3_DIVR;
@@ -297,13 +362,13 @@ static void MX_DSIHOST_DSI_Init(void)
   hdsi.Instance = DSI;
   hdsi.Init.AutomaticClockLaneControl = DSI_AUTO_CLK_LANE_CTRL_DISABLE;
   hdsi.Init.TXEscapeCkdiv = 4;
-  hdsi.Init.NumberOfLanes = DSI_ONE_DATA_LANE;
-  hdsi.Init.PHYFrequencyRange = DSI_DPHY_FRANGE_80MHZ_100MHZ;
+  hdsi.Init.NumberOfLanes = DSI_TWO_DATA_LANES;
+  hdsi.Init.PHYFrequencyRange = DSI_DPHY_FRANGE_240MHZ_320MHZ;
   hdsi.Init.PHYLowPowerOffset = PHY_LP_OFFSSET_0_CLKP;
   PLLInit.PLLNDIV = 125;
-  PLLInit.PLLIDF = DSI_PLL_IN_DIV2;
+  PLLInit.PLLIDF = DSI_PLL_IN_DIV4;
   PLLInit.PLLODF = DSI_PLL_OUT_DIV2;
-  PLLInit.PLLVCORange = DSI_DPHY_VCO_FRANGE_800MHZ_1GHZ;
+  PLLInit.PLLVCORange = DSI_DPHY_VCO_FRANGE_500MHZ_800MHZ;
   PLLInit.PLLChargePump = DSI_PLL_CHARGE_PUMP_2000HZ_4400HZ;
   PLLInit.PLLTuning = DSI_PLL_LOOP_FILTER_2000HZ_4400HZ;
   if (HAL_DSI_Init(&hdsi, &PLLInit) != HAL_OK)
@@ -341,18 +406,18 @@ static void MX_DSIHOST_DSI_Init(void)
   {
     Error_Handler();
   }
-  VidCfg.ColorCoding = DSI_RGB565;
+  VidCfg.ColorCoding = DSI_RGB888;
   VidCfg.LooselyPacked = DSI_LOOSELY_PACKED_DISABLE;
   VidCfg.Mode = DSI_VID_MODE_NB_PULSES;
-  VidCfg.PacketSize = 1;
-  VidCfg.NumberOfChunks = 800;
+  VidCfg.PacketSize = 800;
+  VidCfg.NumberOfChunks = 1;
   VidCfg.NullPacketSize = 0;
   VidCfg.HSPolarity = DSI_HSYNC_ACTIVE_LOW;
   VidCfg.VSPolarity = DSI_VSYNC_ACTIVE_LOW;
   VidCfg.DEPolarity = DSI_DATA_ENABLE_ACTIVE_HIGH;
-  VidCfg.HorizontalSyncActive = 24;
-  VidCfg.HorizontalBackPorch = 21;
-  VidCfg.HorizontalLine = 2463;
+  VidCfg.HorizontalSyncActive = 15;
+  VidCfg.HorizontalBackPorch = 13;
+  VidCfg.HorizontalLine = 1539;
   VidCfg.VerticalSyncActive = 4;
   VidCfg.VerticalBackPorch = 2;
   VidCfg.VerticalFrontPorch = 2;
@@ -545,14 +610,14 @@ static void MX_LTDC_Init(void)
   pLayerCfg.WindowX1 = 815;
   pLayerCfg.WindowY0 = 6;
   pLayerCfg.WindowY1 = 486;
-  pLayerCfg.PixelFormat = LTDC_PIXEL_FORMAT_RGB565;
-  pLayerCfg.Alpha = 1;
+  pLayerCfg.PixelFormat = LTDC_PIXEL_FORMAT_ARGB8888;
+  pLayerCfg.Alpha = 255;
   pLayerCfg.Alpha0 = 0;
   pLayerCfg.BlendingFactor1 = LTDC_BLENDING_FACTOR1_CA;
   pLayerCfg.BlendingFactor2 = LTDC_BLENDING_FACTOR2_CA;
-  pLayerCfg.FBStartAdress = 0;
-  pLayerCfg.ImageWidth = 0;
-  pLayerCfg.ImageHeight = 0;
+  pLayerCfg.FBStartAdress = 536870912;
+  pLayerCfg.ImageWidth = 800;
+  pLayerCfg.ImageHeight = 480;
   pLayerCfg.Backcolor.Blue = 0;
   pLayerCfg.Backcolor.Green = 0;
   pLayerCfg.Backcolor.Red = 0;
