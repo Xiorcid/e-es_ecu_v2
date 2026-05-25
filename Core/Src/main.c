@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include <string.h>
 #include "st_logo.h"
+#include "test_ui.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -32,8 +33,8 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define FB_WIDTH   320
-#define FB_HEIGHT  240
+#define FB_WIDTH   800
+#define FB_HEIGHT  480
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -55,7 +56,7 @@ LTDC_HandleTypeDef hltdc;
 
 /* USER CODE BEGIN PV */
 __attribute__((section(".framebuffer"), aligned(64)))
-uint32_t fb[FB_HEIGHT][FB_WIDTH];
+uint32_t fb[FB_HEIGHT*FB_WIDTH];
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -96,7 +97,7 @@ static void icn6211_write(uint8_t reg, uint8_t val)
 void Enable_RPi_Backlight(void)
 {
     uint8_t power_on = 0x01;  // Bit 0 = 1 (Power On)
-    uint8_t brightness = 0xFF; // 255 = Max brightness
+    uint8_t brightness = 0x55; // 255 = Max brightness
 
     // 1. Turn on the display's internal power regulators
     if (HAL_I2C_Mem_Write(&hi2c1, RPI_DISP_I2C_ADDR, RPI_REG_POWER, I2C_MEMADD_SIZE_8BIT, &power_on, 1, 100) != HAL_OK)
@@ -234,26 +235,12 @@ int main(void)
   MX_FDCAN1_Init();
   MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
-  for (int x = 0; x < FB_WIDTH; x++) {
-      for (int y = 0; y < FB_HEIGHT; y++) {
-          if (x < FB_WIDTH / 3) {
-              fb[y][x] = 0xFF0000FF; // RGB565 Solid Red
-          } else if (x < (FB_WIDTH / 3) * 2) {
-              fb[y][x] = 0xFF00FF00; // RGB565 Solid Green
-          } else {
-              fb[y][x] = 0xFFFF0000; // RGB565 Solid Blue
-          }
-      }
-  }
-  // HAL_LTDC_SetAddress(&hltdc, (uint32_t)fb, 0);
+  memcpy(fb, ui_bg, sizeof(ui_bg));
+
   if(SetPanelConfig() != 0){
     Error_Handler();
   }
-  // // 4. CRITICAL: Link the LTDC to the DSI and start the video stream
-  // __HAL_DSI_WRAPPER_ENABLE(&hdsi); // Routes LTDC output into the MIPI DSI lanes
-  // __HAL_LTDC_ENABLE(&hltdc);       // Ensures the graphics controller is actively pushing data
-  // HAL_Delay(10);
-  // HAL_DSI_Refresh(&hdsi);
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -677,18 +664,18 @@ static void MX_LTDC_Init(void)
   {
     Error_Handler();
   }
-  pLayerCfg.WindowX0 = 240;
-  pLayerCfg.WindowX1 = 560;
-  pLayerCfg.WindowY0 = 120;
-  pLayerCfg.WindowY1 = 360;
+  pLayerCfg.WindowX0 = 0;
+  pLayerCfg.WindowX1 = 800;
+  pLayerCfg.WindowY0 = 0;
+  pLayerCfg.WindowY1 = 480;
   pLayerCfg.PixelFormat = LTDC_PIXEL_FORMAT_ARGB8888;
   pLayerCfg.Alpha = 255;
   pLayerCfg.Alpha0 = 255;
   pLayerCfg.BlendingFactor1 = LTDC_BLENDING_FACTOR1_CA;
   pLayerCfg.BlendingFactor2 = LTDC_BLENDING_FACTOR2_CA;
-  pLayerCfg.FBStartAdress = (uint32_t)st_logo_argb8888;
-  pLayerCfg.ImageWidth = 320;
-  pLayerCfg.ImageHeight = 240;
+  pLayerCfg.FBStartAdress = (uint32_t)fb;
+  pLayerCfg.ImageWidth = 800;
+  pLayerCfg.ImageHeight = 480;
   pLayerCfg.Backcolor.Blue = 255;
   pLayerCfg.Backcolor.Green = 0;
   pLayerCfg.Backcolor.Red = 0;
