@@ -22,6 +22,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <string.h>
+#include "st_logo.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -118,34 +119,71 @@ static uint32_t SetPanelConfig(void)
 
   HAL_Delay(10);
 
-  icn6211_write(0x7A, 0xC1);
+  HAL_Delay(10);
 
-  icn6211_write(0x20, 0x20);
-  icn6211_write(0x21, 0xE0);
-  icn6211_write(0x22, 0x13);
+    // Software reset
+    HAL_DSI_ShortWrite(&hdsi, 0,
+        DSI_DCS_SHORT_PKT_WRITE_P0,
+        0x01, 0);
 
-  icn6211_write(0x23, 35);
-  icn6211_write(0x24, 5);
-  icn6211_write(0x25, 35);
+    HAL_Delay(20);
 
-  icn6211_write(0x27, 20);
-  icn6211_write(0x28, 2);
-  icn6211_write(0x29, 20);
+    // Sleep out
+    HAL_DSI_ShortWrite(&hdsi, 0,
+        DSI_DCS_SHORT_PKT_WRITE_P0,
+        0x11, 0);
 
-  icn6211_write(0x86, 0x29); // 2 lanes
+    HAL_Delay(120);
 
-  icn6211_write(0xB5, 0xA0);
-  icn6211_write(0x5C, 0xFF);
-  icn6211_write(0x87, 0x00);
+    // ICN6211 vendor registers
+    icn6211_write(0x7A, 0xC1);
 
-  icn6211_write(0x10, 0x40);
-  icn6211_write(0x11, 0x88);
+    icn6211_write(0x20, 0x20);
+    icn6211_write(0x21, 0xE0);
+    icn6211_write(0x22, 0x13);
 
-  icn6211_write(0xB6, 0x20);
-  icn6211_write(0x51, 0x20);
+    icn6211_write(0x23, 0x08);
+    icn6211_write(0x24, 0x04);
+    icn6211_write(0x25, 0x08);
 
-  icn6211_write(0x09, 0x10);
+    icn6211_write(0x26, 0x00);
 
+    icn6211_write(0x27, 0x08);
+    icn6211_write(0x28, 0x04);
+    icn6211_write(0x29, 0x08);
+
+    icn6211_write(0x34, 0x80);
+
+    // 2 lane RGB888
+    icn6211_write(0x86, 0x29);
+
+    icn6211_write(0xB5, 0xA0);
+
+    icn6211_write(0x5C, 0xFF);
+
+    icn6211_write(0x2A, 0x01);
+
+    icn6211_write(0x56, 0x92);
+    icn6211_write(0x6B, 0x71);
+    icn6211_write(0x69, 0x15);
+
+    icn6211_write(0x10, 0x40);
+    icn6211_write(0x11, 0x88);
+
+    icn6211_write(0xB6, 0x20);
+
+    icn6211_write(0x51, 0x20);
+
+    icn6211_write(0x09, 0x10);
+
+    HAL_Delay(20);
+
+    // Display ON
+    HAL_DSI_ShortWrite(&hdsi, 0,
+        DSI_DCS_SHORT_PKT_WRITE_P0,
+        0x29, 0);
+
+    HAL_Delay(20);
   Enable_RPi_Backlight();
   HAL_Delay(10);
 
@@ -184,7 +222,7 @@ int main(void)
   PeriphCommonClock_Config();
 
   /* USER CODE BEGIN SysInit */
-HAL_Delay(1000);
+  HAL_Delay(1000);
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -196,33 +234,26 @@ HAL_Delay(1000);
   MX_FDCAN1_Init();
   MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
-  // hltdc.LayerCfg[0].FBStartAdress = (uint32_t)fb;
-  
-
-
-  // __HAL_LTDC_ENABLE(&hltdc);
-
   for (int x = 0; x < FB_WIDTH; x++) {
       for (int y = 0; y < FB_HEIGHT; y++) {
           if (x < FB_WIDTH / 3) {
-              fb[y][x] = 0xFFFF0000; // RGB565 Solid Red
+              fb[y][x] = 0xFF0000FF; // RGB565 Solid Red
           } else if (x < (FB_WIDTH / 3) * 2) {
               fb[y][x] = 0xFF00FF00; // RGB565 Solid Green
           } else {
-              fb[y][x] = 0xFF0000FF; // RGB565 Solid Blue
+              fb[y][x] = 0xFFFF0000; // RGB565 Solid Blue
           }
       }
   }
-  HAL_LTDC_SetAddress(&hltdc, (uint32_t)fb, 0);
-    if(SetPanelConfig() != 0)
-  {
+  // HAL_LTDC_SetAddress(&hltdc, (uint32_t)fb, 0);
+  if(SetPanelConfig() != 0){
     Error_Handler();
   }
-  // 4. CRITICAL: Link the LTDC to the DSI and start the video stream
-  __HAL_DSI_WRAPPER_ENABLE(&hdsi); // Routes LTDC output into the MIPI DSI lanes
-  __HAL_LTDC_ENABLE(&hltdc);       // Ensures the graphics controller is actively pushing data
-  HAL_Delay(10);
-  HAL_DSI_Refresh(&hdsi);
+  // // 4. CRITICAL: Link the LTDC to the DSI and start the video stream
+  // __HAL_DSI_WRAPPER_ENABLE(&hdsi); // Routes LTDC output into the MIPI DSI lanes
+  // __HAL_LTDC_ENABLE(&hltdc);       // Ensures the graphics controller is actively pushing data
+  // HAL_Delay(10);
+  // HAL_DSI_Refresh(&hdsi);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -403,7 +434,7 @@ static void MX_DSIHOST_DSI_Init(void)
   hdsi.Init.AutomaticClockLaneControl = DSI_AUTO_CLK_LANE_CTRL_DISABLE;
   hdsi.Init.TXEscapeCkdiv = 4;
   hdsi.Init.NumberOfLanes = DSI_TWO_DATA_LANES;
-  hdsi.Init.PHYFrequencyRange = DSI_DPHY_FRANGE_240MHZ_320MHZ;
+  hdsi.Init.PHYFrequencyRange = DSI_DPHY_FRANGE_450MHZ_510MHZ;
   hdsi.Init.PHYLowPowerOffset = PHY_LP_OFFSSET_0_CLKP;
   PLLInit.PLLNDIV = 125;
   PLLInit.PLLIDF = DSI_PLL_IN_DIV2;
@@ -641,7 +672,7 @@ static void MX_LTDC_Init(void)
   hltdc.Init.TotalHeigh = 521;
   hltdc.Init.Backcolor.Blue = 255;
   hltdc.Init.Backcolor.Green = 255;
-  hltdc.Init.Backcolor.Red = 0;
+  hltdc.Init.Backcolor.Red = 255;
   if (HAL_LTDC_Init(&hltdc) != HAL_OK)
   {
     Error_Handler();
@@ -655,12 +686,12 @@ static void MX_LTDC_Init(void)
   pLayerCfg.Alpha0 = 255;
   pLayerCfg.BlendingFactor1 = LTDC_BLENDING_FACTOR1_CA;
   pLayerCfg.BlendingFactor2 = LTDC_BLENDING_FACTOR2_CA;
-  pLayerCfg.FBStartAdress = (uint32_t)fb;
+  pLayerCfg.FBStartAdress = (uint32_t)st_logo_argb8888;
   pLayerCfg.ImageWidth = 320;
   pLayerCfg.ImageHeight = 240;
-  pLayerCfg.Backcolor.Blue = 0;
-  pLayerCfg.Backcolor.Green = 255;
-  pLayerCfg.Backcolor.Red = 255;
+  pLayerCfg.Backcolor.Blue = 255;
+  pLayerCfg.Backcolor.Green = 0;
+  pLayerCfg.Backcolor.Red = 0;
   if (HAL_LTDC_ConfigLayer(&hltdc, &pLayerCfg, 0) != HAL_OK)
   {
     Error_Handler();
