@@ -109,8 +109,11 @@ I2C_HandleTypeDef hi2c1;
 LTDC_HandleTypeDef hltdc;
 
 /* USER CODE BEGIN PV */
+/* Replace your current fb declaration with this: */
 __attribute__((section(".framebuffer"), aligned(64)))
-uint32_t fb[FB_HEIGHT*FB_WIDTH];
+uint16_t fb[2][FB_HEIGHT * FB_WIDTH]; 
+
+uint8_t draw_buffer_idx = 0; // Used for double buffering
 
 UG_GUI gui;
 /* USER CODE END PV */
@@ -246,10 +249,19 @@ static uint32_t SetPanelConfig(void)
 
 void FB_SetPixel(UG_S16 x, UG_S16 y, UG_COLOR color)
 {
-    if (x < 0 || y < 0 || x >= FB_WIDTH || y >= FB_HEIGHT)
-        return;
+  if (x < 0 || y < 0 || x >= FB_WIDTH || y >= FB_HEIGHT)
+      return;
 
-    fb[y * FB_WIDTH + x] = color;
+  // Extract the Red, Green, and Blue channels from the 24-bit input
+  uint8_t r = (color >> 16) & 0xFF;
+  uint8_t g = (color >> 8) & 0xFF;
+  uint8_t b = color & 0xFF;
+
+  // Compress into 16-bit RGB565 format (5 bits Red, 6 bits Green, 5 bits Blue)
+  uint16_t color565 = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+
+  // Write to the hidden back buffer
+  fb[draw_buffer_idx][y * FB_WIDTH + x] = color565;
 }
 
 /* USER CODE END 0 */
@@ -285,6 +297,7 @@ int main(void)
 
   /* USER CODE BEGIN SysInit */
   HAL_Delay(2000);
+  memset(fb, 0, sizeof(fb));
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -320,6 +333,11 @@ int main(void)
   {
     // Dashboard_Draw();
     RenderDashboard(&state);
+
+    // Swap the FB
+    HAL_LTDC_SetAddress(&hltdc, (uint32_t)fb[draw_buffer_idx], 0);
+    draw_buffer_idx = !draw_buffer_idx;
+
     HAL_Delay(100);
     if(state.rpm_power < 1000){
         state.rpm_power += 25;
@@ -448,12 +466,12 @@ static void MX_DMA2D_Init(void)
   /* USER CODE END DMA2D_Init 1 */
   hdma2d.Instance = DMA2D;
   hdma2d.Init.Mode = DMA2D_M2M;
-  hdma2d.Init.ColorMode = DMA2D_OUTPUT_ARGB8888;
+  hdma2d.Init.ColorMode = DMA2D_OUTPUT_RGB565;
   hdma2d.Init.OutputOffset = 0;
   hdma2d.Init.BytesSwap = DMA2D_BYTES_REGULAR;
   hdma2d.Init.LineOffsetMode = DMA2D_LOM_PIXELS;
   hdma2d.LayerCfg[1].InputOffset = 0;
-  hdma2d.LayerCfg[1].InputColorMode = DMA2D_INPUT_ARGB8888;
+  hdma2d.LayerCfg[1].InputColorMode = DMA2D_INPUT_RGB565;
   hdma2d.LayerCfg[1].AlphaMode = DMA2D_NO_MODIF_ALPHA;
   hdma2d.LayerCfg[1].InputAlpha = 0;
   hdma2d.LayerCfg[1].AlphaInverted = DMA2D_REGULAR_ALPHA;
@@ -743,7 +761,7 @@ static void MX_LTDC_Init(void)
   pLayerCfg.WindowX1 = 800;
   pLayerCfg.WindowY0 = 0;
   pLayerCfg.WindowY1 = 480;
-  pLayerCfg.PixelFormat = LTDC_PIXEL_FORMAT_ARGB8888;
+  pLayerCfg.PixelFormat = LTDC_PIXEL_FORMAT_RGB565;
   pLayerCfg.Alpha = 255;
   pLayerCfg.Alpha0 = 255;
   pLayerCfg.BlendingFactor1 = LTDC_BLENDING_FACTOR1_CA;
