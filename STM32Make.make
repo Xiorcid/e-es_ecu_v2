@@ -81,6 +81,7 @@ Core/Src/stm32u5xx_it.c \
 Core/Src/syscalls.c \
 Core/Src/sysmem.c \
 Core/Src/system_stm32u5xx.c \
+Core/Src/ugui.c \
 Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal.c \
 Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_cortex.c \
 Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_dma.c \

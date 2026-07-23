@@ -22,19 +22,73 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <string.h>
-#include "st_logo.h"
-#include "test_ui.h"
+#include <stdbool.h>
+#include <stdio.h>
+#include "ugui.h"
+#include "math.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
+/* Powertrain Types */
+typedef enum {
+    CAR_TYPE_GAS,
+    CAR_TYPE_EV
+} CarType;
 
+/* Master State Structure */
+typedef struct {
+    CarType type;
+    UG_S16 speed;         // km/h or mph
+    UG_S16 rpm_power;     // RPM (Gas) or kW (EV)
+    UG_U8 energy_level;   // 0-100% (Fuel tank or Battery SoC)
+    UG_S16 range;         // Remaining range in km/miles
+    UG_S16 temp;          // Motor or Coolant temperature
+    char gear;            // 'P', 'R', 'N', 'D'
+    UG_U16 warnings;      // Bitmask for indicators
+} CarState;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#define RPI_DISP_I2C_ADDR  (0x45 << 1) // 0x8A
+#define RPI_REG_POWER      0x04
+#define RPI_REG_BACKLIGHT  0x86
+
+
 #define FB_WIDTH   800
 #define FB_HEIGHT  480
+
+#define BG_COLOR       0x000000  // black
+#define PANEL_COLOR    0x102050  // dark blue-gray
+#define BORDER_COLOR   0x183060  // slightly brighter border
+
+#define GREEN_COLOR    0x00FF00  // neon green
+#define CYAN_COLOR     0x00FFFF  // cyan
+#define YELLOW_COLOR   0xFFFF00  // yellow
+#define PURPLE_COLOR   0xCC00FF  // purple/magenta
+
+#define GRAY_COLOR     0x7B7D7B  // medium gray
+#define DARK_GRAY      0x394139  // dark gray
+
+/* Color definitions for RGB888 */
+#define C_BLACK   0x000000
+#define C_WHITE   0xFFFFFF
+#define C_RED     0xFF0000
+#define C_GREEN   0x00FF00
+#define C_BLUE    0x0000FF
+// #define C_GRAY    0x222222
+#define C_YELLOW  0xFFFF00
+// #define C_ORANGE  0xFF8800
+
+/* Warning Bitmasks */
+#define WARN_CHECK_ENGINE 0x01
+#define WARN_BATTERY      0x02
+#define WARN_ABS          0x04
+#define WARN_OIL          0x08
+
+#define PI 3.14159265f
+#define DEG2RAD (PI / 180.0f)
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -57,6 +111,8 @@ LTDC_HandleTypeDef hltdc;
 /* USER CODE BEGIN PV */
 __attribute__((section(".framebuffer"), aligned(64)))
 uint32_t fb[FB_HEIGHT*FB_WIDTH];
+
+UG_GUI gui;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -71,16 +127,15 @@ static void MX_DSIHOST_DSI_Init(void);
 static void MX_FDCAN1_Init(void);
 static void MX_I2C1_Init(void);
 /* USER CODE BEGIN PFP */
-
+void Dashboard_Draw(void);
+void RenderDashboard(CarState* state);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
 /* Private define ------------------------------------------------------------*/
-#define RPI_DISP_I2C_ADDR  (0x45 << 1) // 0x8A
-#define RPI_REG_POWER      0x04
-#define RPI_REG_BACKLIGHT  0x86
+
 
 static void icn6211_write(uint8_t reg, uint8_t val)
 {
@@ -118,9 +173,7 @@ static uint32_t SetPanelConfig(void)
 {
  if (HAL_DSI_Start(&hdsi) != HAL_OK) return 1;
 
-  HAL_Delay(10);
-
-  HAL_Delay(10);
+  HAL_Delay(20);
 
     // Software reset
     HAL_DSI_ShortWrite(&hdsi, 0,
@@ -191,6 +244,14 @@ static uint32_t SetPanelConfig(void)
   return 0;
 }
 
+void FB_SetPixel(UG_S16 x, UG_S16 y, UG_COLOR color)
+{
+    if (x < 0 || y < 0 || x >= FB_WIDTH || y >= FB_HEIGHT)
+        return;
+
+    fb[y * FB_WIDTH + x] = color;
+}
+
 /* USER CODE END 0 */
 
 /**
@@ -223,7 +284,7 @@ int main(void)
   PeriphCommonClock_Config();
 
   /* USER CODE BEGIN SysInit */
-  HAL_Delay(1000);
+  HAL_Delay(2000);
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -235,22 +296,36 @@ int main(void)
   MX_FDCAN1_Init();
   MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
-  memcpy(fb, ui_bg, sizeof(ui_bg));
+  UG_Init(&gui, FB_SetPixel, FB_WIDTH, FB_HEIGHT);
 
   if(SetPanelConfig() != 0){
     Error_Handler();
   }
 
+  CarState state = {
+    .type = CAR_TYPE_EV,
+    .speed = 120,
+    .rpm_power = 80,
+    .energy_level = 75,
+    .range = 250,
+    .temp = 35,
+    .gear = 'D',
+    .warnings = WARN_CHECK_ENGINE | WARN_BATTERY
+  };
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    HAL_GPIO_TogglePin(CAN_STBY_GPIO_Port, CAN_STBY_Pin);
-    HAL_Delay(500);
-    uint32_t errors = HAL_DSI_GetError(&hdsi);
-  if(errors!=0){Error_Handler();}
+    // Dashboard_Draw();
+    RenderDashboard(&state);
+    HAL_Delay(100);
+    if(state.rpm_power < 1000){
+        state.rpm_power += 25;
+    } else {
+        state.rpm_power = 0;
+    }
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -732,6 +807,112 @@ static void MX_GPIO_Init(void)
 
 /* USER CODE BEGIN 4 */
 
+/* ========================================================= */
+/* MAIN UI                                                   */
+/* ========================================================= */
+
+void Widget_DrawPowertrainGauge(UG_S16 cx, UG_S16 cy, CarType type, UG_S16 value) {
+    // 1. Establish Maximums and Tick Increments
+    UG_S16 maxValue = (type == CAR_TYPE_GAS) ? 8000 : 1000;
+    UG_S16 tickStep = (type == CAR_TYPE_GAS) ? 500 : 50; 
+    
+    // 2. Draw the Gauge Background
+    UG_FillCircle(cx, cy, 140, C_GRAY);
+    UG_DrawCircle(cx, cy, 140, C_WHITE);
+    UG_FillCircle(cx, cy, 130, C_BLACK);
+
+    // 3. Define the Gauge Sweep Angles
+    // Note: In screen coordinates, Y increases downwards. 
+    // 0 deg = 3 o'clock, 90 deg = 6 o'clock.
+    // We sweep from 150 degrees (bottom-left) to 390 degrees (bottom-right).
+    float startAngle = 150.0f;
+    float sweepAngle = 240.0f; 
+
+    // 4. Draw the Scale (Ticks)
+    for (UG_S16 i = 0; i <= maxValue; i += tickStep) {
+        float percent = (float)i / maxValue;
+        float angleDeg = startAngle + (percent * sweepAngle);
+        float angleRad = angleDeg * DEG2RAD;
+        
+        // Define inner and outer radius of the tick marks
+        UG_S16 innerRad = (i % (tickStep * 2) == 0) ? 110 : 118; // Longer ticks for major intervals
+        UG_S16 outerRad = 125;
+        
+        // Color code the redline limits
+        UG_COLOR tickColor = C_WHITE;
+        if (type == CAR_TYPE_GAS && i >= 6500) tickColor = C_RED;      // Gas Redline
+        if (type == CAR_TYPE_EV && i >= 760) tickColor = C_ORANGE;     // EV High Power
+        
+        // Calculate X/Y coordinates for the line
+        UG_S16 x1 = cx + (UG_S16)(innerRad * cos(angleRad));
+        UG_S16 y1 = cy + (UG_S16)(innerRad * sin(angleRad));
+        UG_S16 x2 = cx + (UG_S16)(outerRad * cos(angleRad));
+        UG_S16 y2 = cy + (UG_S16)(outerRad * sin(angleRad));
+        
+        UG_DrawLine(x1, y1, x2, y2, tickColor);
+    }
+
+    // 5. Draw the Pointer (Needle)
+    // Clamp the value so the needle doesn't break past the gauge scale
+    UG_S16 clampedValue = (value > maxValue) ? maxValue : value;
+    if (clampedValue < 0) clampedValue = 0;
+
+    float valPercent = (float)clampedValue / maxValue;
+    float needleAngleDeg = startAngle + (valPercent * sweepAngle);
+    float needleRad = needleAngleDeg * DEG2RAD;
+    
+    UG_S16 needleLength = 110;
+    UG_S16 nx = cx + (UG_S16)(needleLength * cos(needleRad));
+    UG_S16 ny = cy + (UG_S16)(needleLength * sin(needleRad));
+    
+    // Draw the main needle line
+    UG_DrawLine(cx, cy, nx, ny, C_RED);
+    
+    // Draw the center needle cap to anchor the line
+    UG_FillCircle(cx, cy, 12, C_RED);
+    UG_DrawCircle(cx, cy, 12, C_WHITE);
+    UG_FillCircle(cx, cy, 4, C_BLACK);
+
+    // 6. Draw Digital Value & Labels Below Center
+    char valStr[16];
+    sprintf(valStr, "%d", value);
+    
+    UG_FontSelect(&FONT_22X36);
+    UG_SetForecolor(C_WHITE);
+    UG_SetBackcolor(C_BLACK);
+    
+    // Shift digital readout down so it isn't covered by the needle cap
+    UG_PutString(cx - 30, cy + 40, valStr); 
+    
+    UG_FontSelect(&FONT_12X16);
+    if (type == CAR_TYPE_GAS) {
+        UG_SetForecolor(C_ORANGE);
+        UG_PutString(cx - 15, cy + 85, "RPM");
+    } else {
+        UG_SetForecolor(C_GREEN);
+        UG_PutString(cx - 10, cy + 85, "W");
+    }
+}
+
+void RenderDashboard(CarState* state) {
+    // Clear screen to prevent ghosting
+    UG_FillScreen(C_BLACK); 
+    
+    // Draw Top Indicators
+    // Widget_DrawIndicators(250, 20, state);
+    
+    // Draw Right Speedometer (Center at 600, 240)
+    // Widget_DrawSpeedometer(600, 240, state->speed);
+    
+    // Draw Center Console (Top-Left at 300, 110)
+    // Widget_DrawCenterConsole(300, 110, state);
+    
+    // Draw Left Powertrain Gauge (Center at 200, 240)
+    Widget_DrawPowertrainGauge(200, 240, state->type, state->rpm_power);
+    
+    // Force display update
+    // UG_Update();
+}
 /* USER CODE END 4 */
 
 /**
