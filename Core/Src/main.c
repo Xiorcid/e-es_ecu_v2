@@ -126,6 +126,46 @@ UG_BMP eng_temp_icon = {
     .bpp = 16,                     // Bits per pixel (16 for RGB565)
     .colors = BMP_RGB565           // Color format macro used by uGUI
 };
+
+UG_BMP turn_right_icon = {
+    .p = (void*)turn_right_128x64, // Pointer to the pixel array
+    .width = 128,                   // Image width in pixels
+    .height = 64,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
+
+UG_BMP turn_left_icon = {
+    .p = (void*)turn_left_128x64, // Pointer to the pixel array
+    .width = 128,                   // Image width in pixels
+    .height = 64,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
+
+UG_BMP hazard_icon = {
+    .p = (void*)hazard_icon_63x63, // Pointer to the pixel array
+    .width = 63,                   // Image width in pixels
+    .height = 63,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
+
+UG_BMP daylight_icon = {
+    .p = (void*)daylight_icon_63x63, // Pointer to the pixel array
+    .width = 63,                   // Image width in pixels
+    .height = 63,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
+
+UG_BMP drl_icon = {
+    .p = (void*)drl_icon_128x64, // Pointer to the pixel array
+    .width = 128,                   // Image width in pixels
+    .height = 64,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -1106,15 +1146,21 @@ void RenderDashboard(CarState* state) {
     // Widget_DrawIndicators(250, 20, state);
     
     // Draw Right Speedometer (Center at 600, 240)
-    Widget_DrawSpeedometer(600, 240, state->speed);
+    Widget_DrawSpeedometer(620, 320, state->speed);
     
     // Draw Center Console (Top-Left at 300, 110)
     // Widget_DrawCenterConsole(300, 110, state);
-    Widget_DrawEngineTemp(400, 110, 90);
+    Widget_DrawEngineTemp(400, 240, 90);
     
     // Draw Left Powertrain Gauge (Center at 200, 240)
-    Widget_DrawPowertrainGauge(200, 240, state->type, state->rpm_power);
+    Widget_DrawPowertrainGauge(180, 320, state->type, state->rpm_power);
     
+
+    UG_DrawBMP(0, 0, &turn_left_icon);
+    UG_DrawBMP(672, 0, &turn_right_icon);
+    UG_DrawBMP(480, 0, &hazard_icon);
+    UG_DrawBMP(140, 0, &daylight_icon);
+    UG_DrawBMP(220, 0, &drl_icon);
     // Force display update
     // UG_Update();
 }
