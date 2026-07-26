@@ -19,7 +19,7 @@
 
 #include "stdint.h"
 #include "ugui_config.h"
-
+#include <stdlib.h>
 
 /* -------------------------------------------------------------------------------- */
 /* -- µGUI FONTS                                                                 -- */
@@ -1047,6 +1047,6 @@ UG_RESULT UG_ImageShow( UG_WINDOW* wnd, UG_U8 id );
 UG_RESULT UG_ImageHide( UG_WINDOW* wnd, UG_U8 id );
 UG_RESULT UG_ImageSetBMP( UG_WINDOW* wnd, UG_U8 id, const UG_BMP* bmp );
 
-
+void UG_DrawNeedle(UG_S16 ax, UG_S16 ay, UG_S16 bx, UG_S16 by, UG_S16 w, UG_COLOR c);
 
 #endif

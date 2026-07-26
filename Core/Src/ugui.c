@@ -8244,3 +8244,35 @@ void _UG_ImageUpdate(UG_WINDOW* wnd, UG_OBJECT* obj)
 }
 
 
+
+void UG_DrawNeedle(UG_S16 ax, UG_S16 ay, UG_S16 bx, UG_S16 by, UG_S16 w, UG_COLOR c) {
+    // Fall back to standard 1-pixel line if width is 1 or less
+    if (w <= 1) {
+        UG_DrawLine(ax, ay, bx, by, c);
+        return;
+    }
+
+    UG_S16 dx = abs(bx - ax);
+    UG_S16 dy = abs(by - ay);
+    UG_S16 sx = (ax < bx) ? 1 : -1;
+    UG_S16 sy = (ay < by) ? 1 : -1;
+    UG_S16 err = dx - dy;
+    UG_S16 radius = w / 2;
+
+    while (1) {
+        UG_FillCircle(ax, ay, radius, c);
+
+        if (ax == bx && ay == by) break;
+
+        UG_S16 e2 = 2 * err;
+        if (e2 > -dy) {
+            err -= dy;
+            ax += sx;
+        }
+        if (e2 < dx) {
+            err += dx;
+            ay += sy;
+        }
+    }
+}
+

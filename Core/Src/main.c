@@ -114,6 +114,9 @@ LTDC_HandleTypeDef hltdc;
 __attribute__((section(".framebuffer"), aligned(64)))
 uint16_t fb[2][FB_HEIGHT * FB_WIDTH]; 
 
+uint16_t static_bg_buffer[FB_WIDTH*FB_HEIGHT]; // Buffer for static background elements
+bool static_bg_drawn = false;
+
 uint8_t draw_buffer_idx = 0; // Used for double buffering
 
 UG_GUI gui;
@@ -166,6 +169,40 @@ UG_BMP drl_icon = {
     .bpp = 16,                     // Bits per pixel (16 for RGB565)
     .colors = BMP_RGB565           // Color format macro used by uGUI
 };
+
+UG_BMP parking_icon = {
+    .p = (void*)parking_icon_81x64, // Pointer to the pixel array
+    .width = 81,                   // Image width in pixels
+    .height = 64,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
+
+UG_BMP antistall_icon = {
+    .p = (void*)antistall_icon_81x64, // Pointer to the pixel array
+    .width = 81,                   // Image width in pixels
+    .height = 64,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
+
+UG_BMP static_bg = {
+    .p = (void*)static_bg_buffer, // Pointer to the pixel array
+    .width = FB_WIDTH,                   // Image width in pixels
+    .height = FB_HEIGHT,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
+
+
+FDCAN_TxHeaderTypeDef   TxHeader;
+uint8_t               TxData[8];
+uint32_t              TxMailbox;
+
+FDCAN_RxHeaderTypeDef   RxHeader;
+uint8_t               RxData[8];
+
+uint32_t last_can_rx_time;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -182,6 +219,7 @@ static void MX_I2C1_Init(void);
 /* USER CODE BEGIN PFP */
 void Dashboard_Draw(void);
 void RenderDashboard(CarState* state);
+void Cache_Static_Parts(CarState* state);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -226,21 +264,21 @@ static uint32_t SetPanelConfig(void)
 {
  if (HAL_DSI_Start(&hdsi) != HAL_OK) return 1;
 
-  HAL_Delay(20);
+  HAL_Delay(100);
 
     // Software reset
     HAL_DSI_ShortWrite(&hdsi, 0,
         DSI_DCS_SHORT_PKT_WRITE_P0,
         0x01, 0);
 
-    HAL_Delay(20);
+    HAL_Delay(120);
 
     // Sleep out
     HAL_DSI_ShortWrite(&hdsi, 0,
         DSI_DCS_SHORT_PKT_WRITE_P0,
         0x11, 0);
 
-    HAL_Delay(120);
+    HAL_Delay(200);
 
     // ICN6211 vendor registers
     icn6211_write(0x7A, 0xC1);
@@ -290,7 +328,7 @@ static uint32_t SetPanelConfig(void)
         DSI_DCS_SHORT_PKT_WRITE_P0,
         0x29, 0);
 
-    HAL_Delay(20);
+    HAL_Delay(100);
   Enable_RPi_Backlight();
   HAL_Delay(10);
 
@@ -311,7 +349,12 @@ void FB_SetPixel(UG_S16 x, UG_S16 y, UG_COLOR color)
   uint16_t color565 = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
 
   // Write to the hidden back buffer
-  fb[draw_buffer_idx][y * FB_WIDTH + x] = color565;
+
+  if(!static_bg_drawn){
+    static_bg_buffer[y * FB_WIDTH + x] = color565;
+  } else {
+    fb[draw_buffer_idx][y * FB_WIDTH + x] = color565;
+  }
 }
 
 /* USER CODE END 0 */
@@ -347,7 +390,12 @@ int main(void)
 
   /* USER CODE BEGIN SysInit */
   HAL_Delay(2000);
+  // __HAL_RCC_DSI_FORCE_RESET();
+  // HAL_Delay(10);
+  // __HAL_RCC_DSI_RELEASE_RESET();
+
   memset(fb, 0, sizeof(fb));
+  memset(static_bg_buffer, 0, sizeof(static_bg_buffer));
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -375,6 +423,8 @@ int main(void)
     .gear = 'D',
     .warnings = WARN_CHECK_ENGINE | WARN_BATTERY
   };
+
+  Cache_Static_Parts(&state);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -382,20 +432,27 @@ int main(void)
   while (1)
   {
     // Dashboard_Draw();
-    RenderDashboard(&state);
+    static uint32_t screen_update_tmr = 0;
+    if(HAL_GetTick() - screen_update_tmr > 33){
+      RenderDashboard(&state);
 
-    // Swap the FB
-    HAL_LTDC_SetAddress(&hltdc, (uint32_t)fb[draw_buffer_idx], 0);
-    draw_buffer_idx = !draw_buffer_idx;
+      // Swap the FB
+      HAL_LTDC_SetAddress(&hltdc, (uint32_t)fb[draw_buffer_idx], 0);
+      draw_buffer_idx = !draw_buffer_idx;
 
-    HAL_Delay(20);
-    if(state.rpm_power < 1000){
-        state.rpm_power += 25;
-        state.speed += 1;
-    } else {
-        state.rpm_power = 0;
-        state.speed = 0;
+
+      // HAL_GPIO_TogglePin(CAN_STBY_GPIO_Port, CAN_STBY_Pin);
+      if(state.rpm_power < 1000){
+          state.rpm_power += 25;
+          state.speed += 1;
+      } else {
+          state.rpm_power = 0;
+          state.speed = 0;
+      }
+
+      screen_update_tmr = HAL_GetTick();
     }
+
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -821,7 +878,7 @@ static void MX_LTDC_Init(void)
   pLayerCfg.FBStartAdress = (uint32_t)fb;
   pLayerCfg.ImageWidth = 800;
   pLayerCfg.ImageHeight = 480;
-  pLayerCfg.Backcolor.Blue = 255;
+  pLayerCfg.Backcolor.Blue = 0;
   pLayerCfg.Backcolor.Green = 0;
   pLayerCfg.Backcolor.Red = 0;
   if (HAL_LTDC_ConfigLayer(&hltdc, &pLayerCfg, 0) != HAL_OK)
@@ -876,36 +933,40 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+void HAL_FDCAN_RxFifo0MsgPendingCallback(FDCAN_HandleTypeDef *hcan)
+{
+  if (HAL_FDCAN_GetRxMessage(hcan, FDCAN_RX_FIFO0, &RxHeader, RxData) != HAL_OK){
+    Error_Handler();
+  }
+
+  last_can_rx_time = HAL_GetTick();
+}
 
 /* ========================================================= */
 /* MAIN UI                                                   */
 /* ========================================================= */
 
 void Widget_DrawPowertrainGauge(UG_S16 cx, UG_S16 cy, CarType type, UG_S16 value) {
-    // 1. Establish Maximums and Tick Increments
     UG_S16 maxValue = (type == CAR_TYPE_GAS) ? 8000 : 1000;
     UG_S16 tickStep = (type == CAR_TYPE_GAS) ? 500 : 50; 
-    
+    float startAngle = 150.0f;
+    float sweepAngle = 240.0f; 
+  if(!static_bg_drawn){
     // 2. Draw the Gauge Background
     UG_FillCircle(cx, cy, 140, C_GRAY);
     UG_DrawCircle(cx, cy, 140, C_WHITE);
     UG_FillCircle(cx, cy, 130, C_BLACK);
-
-    // 3. Define the Gauge Sweep Angles
-    // Note: In screen coordinates, Y increases downwards. 
-    // 0 deg = 3 o'clock, 90 deg = 6 o'clock.
-    // We sweep from 150 degrees (bottom-left) to 390 degrees (bottom-right).
-    float startAngle = 150.0f;
-    float sweepAngle = 240.0f; 
 
     // 4. Draw the Scale (Ticks)
     for (UG_S16 i = 0; i <= maxValue; i += tickStep) {
         float percent = (float)i / maxValue;
         float angleDeg = startAngle + (percent * sweepAngle);
         float angleRad = angleDeg * DEG2RAD;
+
+         bool isMajorTick = (i % (tickStep * 2) == 0);
         
         // Define inner and outer radius of the tick marks
-        UG_S16 innerRad = (i % (tickStep * 2) == 0) ? 110 : 118; // Longer ticks for major intervals
+        UG_S16 innerRad = isMajorTick ? 110 : 118; // Longer ticks for major intervals
         UG_S16 outerRad = 125;
         
         // Color code the redline limits
@@ -920,8 +981,37 @@ void Widget_DrawPowertrainGauge(UG_S16 cx, UG_S16 cy, CarType type, UG_S16 value
         UG_S16 y2 = cy + (UG_S16)(outerRad * sin(angleRad));
         
         UG_DrawLine(x1, y1, x2, y2, tickColor);
-    }
 
+         if (isMajorTick) {
+            // 1. Convert the integer value to a string
+            char labelBuf[8];
+            snprintf(labelBuf, sizeof(labelBuf), "%d", i); 
+            
+            // 2. Define a radius for the text (closer to the center than the ticks)
+            UG_S16 textRad = 95; 
+            
+            // 3. Calculate the center anchor point for the text
+            UG_S16 text_x = cx + (UG_S16)(textRad * cos(angleRad));
+            UG_S16 text_y = cy + (UG_S16)(textRad * sin(angleRad));
+            
+            // 4. Offset the coordinates so the text is centered on the anchor point.
+            // Note: Adjust font_width and font_height to match your active uGUI font!
+            UG_FontSelect(&FONT_8X12);
+            UG_S16 font_width = 8;   // e.g., for FONT_8X16
+            UG_S16 font_height = 12; // e.g., for FONT_8X16
+            UG_S16 str_len = strlen(labelBuf);
+            
+            text_x -= (str_len * font_width) / 2;
+            text_y -= (font_height / 2);
+            
+            // 5. Set colors and draw
+            UG_SetForecolor(tickColor); 
+            // UG_SetBackcolor(C_BLACK); // Make sure your background matches the dashboard
+            
+            UG_PutString(text_x, text_y, labelBuf);
+        }
+    }
+  }else{
     // 5. Draw the Pointer (Needle)
     // Clamp the value so the needle doesn't break past the gauge scale
     UG_S16 clampedValue = (value > maxValue) ? maxValue : value;
@@ -936,7 +1026,8 @@ void Widget_DrawPowertrainGauge(UG_S16 cx, UG_S16 cy, CarType type, UG_S16 value
     UG_S16 ny = cy + (UG_S16)(needleLength * sin(needleRad));
     
     // Draw the main needle line
-    UG_DrawLine(cx, cy, nx, ny, C_RED);
+    UG_COLOR needleColor  = (type == CAR_TYPE_GAS) ? C_ORANGE : C_RED;
+    UG_DrawNeedle(cx, cy, nx, ny, 8, needleColor); // Needle width of 5 pixels 
     
     // Draw the center needle cap to anchor the line
     UG_FillCircle(cx, cy, 12, C_RED);
@@ -962,12 +1053,17 @@ void Widget_DrawPowertrainGauge(UG_S16 cx, UG_S16 cy, CarType type, UG_S16 value
         UG_SetForecolor(C_GREEN);
         UG_PutString(cx - 10, cy + 85, "W");
     }
+  }
 }
 
 void Widget_DrawSpeedometer(UG_S16 cx, UG_S16 cy, UG_S16 value) {
-    // 1. Establish Maximums and Tick Increments
     UG_S16 maxValue = 40;
     UG_S16 tickStep = 2; 
+    float startAngle = 150.0f;
+    float sweepAngle = 240.0f; 
+  if(!static_bg_drawn){
+    // 1. Establish Maximums and Tick Increments
+
     
     // 2. Draw the Gauge Background
     UG_FillCircle(cx, cy, 140, C_GRAY);
@@ -978,17 +1074,19 @@ void Widget_DrawSpeedometer(UG_S16 cx, UG_S16 cy, UG_S16 value) {
     // Note: In screen coordinates, Y increases downwards. 
     // 0 deg = 3 o'clock, 90 deg = 6 o'clock.
     // We sweep from 150 degrees (bottom-left) to 390 degrees (bottom-right).
-    float startAngle = 150.0f;
-    float sweepAngle = 240.0f; 
+
 
     // 4. Draw the Scale (Ticks)
     for (UG_S16 i = 0; i <= maxValue; i += tickStep) {
         float percent = (float)i / maxValue;
         float angleDeg = startAngle + (percent * sweepAngle);
         float angleRad = angleDeg * DEG2RAD;
+
+        // Check if this is a major tick interval
+        bool isMajorTick = (i % (tickStep * 2) == 0);
         
         // Define inner and outer radius of the tick marks
-        UG_S16 innerRad = (i % (tickStep * 2) == 0) ? 110 : 118; // Longer ticks for major intervals
+        UG_S16 innerRad = isMajorTick ? 110 : 118; // Longer ticks for major intervals
         UG_S16 outerRad = 125;
         
         // Color code the redline limits
@@ -1002,9 +1100,37 @@ void Widget_DrawSpeedometer(UG_S16 cx, UG_S16 cy, UG_S16 value) {
         UG_S16 y2 = cy + (UG_S16)(outerRad * sin(angleRad));
         
         UG_DrawLine(x1, y1, x2, y2, tickColor);
-    }
 
-    // 5. Draw the Pointer (Needle)
+         if (isMajorTick) {
+            // 1. Convert the integer value to a string
+            char labelBuf[8];
+            snprintf(labelBuf, sizeof(labelBuf), "%d", i); 
+            
+            // 2. Define a radius for the text (closer to the center than the ticks)
+            UG_S16 textRad = 95; 
+            
+            // 3. Calculate the center anchor point for the text
+            UG_S16 text_x = cx + (UG_S16)(textRad * cos(angleRad));
+            UG_S16 text_y = cy + (UG_S16)(textRad * sin(angleRad));
+            
+            // 4. Offset the coordinates so the text is centered on the anchor point.
+            // Note: Adjust font_width and font_height to match your active uGUI font!
+            UG_FontSelect(&FONT_12X20);
+            UG_S16 font_width = 12;   // e.g., for FONT_12X20
+            UG_S16 font_height = 20; // e.g., for FONT_12X20
+            UG_S16 str_len = strlen(labelBuf);
+            
+            text_x -= (str_len * font_width) / 2;
+            text_y -= (font_height / 2);
+            
+            // 5. Set colors and draw
+            UG_SetForecolor(tickColor); 
+            // UG_SetBackcolor(C_BLACK); // Make sure your background matches the dashboard
+            
+            UG_PutString(text_x, text_y, labelBuf);
+        }
+    }
+  }else{    // 5. Draw the Pointer (Needle)
     // Clamp the value so the needle doesn't break past the gauge scale
     UG_S16 clampedValue = (value > maxValue) ? maxValue : value;
     if (clampedValue < 0) clampedValue = 0;
@@ -1018,7 +1144,7 @@ void Widget_DrawSpeedometer(UG_S16 cx, UG_S16 cy, UG_S16 value) {
     UG_S16 ny = cy + (UG_S16)(needleLength * sin(needleRad));
     
     // Draw the main needle line
-    UG_DrawLine(cx, cy, nx, ny, C_RED);
+    UG_DrawNeedle(cx, cy, nx, ny, 8, C_ORANGE); // Needle width of 5 pixels 
     
     // Draw the center needle cap to anchor the line
     UG_FillCircle(cx, cy, 12, C_RED);
@@ -1039,24 +1165,23 @@ void Widget_DrawSpeedometer(UG_S16 cx, UG_S16 cy, UG_S16 value) {
     UG_FontSelect(&FONT_12X16);
     UG_SetForecolor(C_ORANGE);
     UG_PutString(cx - 15, cy + 85, "km/h");
+  }
 }
 
 void Widget_DrawEngineTemp(UG_S16 cx, UG_S16 cy, UG_S16 value) {
     // 1. Establish Maximums and Tick Increments
     UG_S16 maxValue = 120;
     UG_S16 tickStep = 20; 
+
+    float startAngle = 210.0f;
+    float sweepAngle = 120.0f; 
+    if(!static_bg_drawn){
+
     
     // 2. Draw the Gauge Background
     UG_FillCircle(cx, cy, 70, C_GRAY);
     UG_DrawCircle(cx, cy, 70, C_WHITE);
     UG_FillCircle(cx, cy, 65, C_BLACK);
-
-    // 3. Define the Gauge Sweep Angles
-    // Note: In screen coordinates, Y increases downwards. 
-    // 0 deg = 3 o'clock, 90 deg = 6 o'clock.
-    // We sweep from 150 degrees (bottom-left) to 390 degrees (bottom-right).
-    float startAngle = 210.0f;
-    float sweepAngle = 120.0f; 
 
     // 4. Draw the Scale (Ticks)
     for (UG_S16 i = 0; i <= maxValue; i += tickStep) {
@@ -1113,7 +1238,8 @@ void Widget_DrawEngineTemp(UG_S16 cx, UG_S16 cy, UG_S16 value) {
             UG_PutString(text_x, text_y, labelBuf);
         }
     }
-
+    UG_DrawBMP(cx+5, cy+5, &eng_temp_icon);
+  }else{
     // 5. Draw the Pointer (Needle)
     // Clamp the value so the needle doesn't break past the gauge scale
     UG_S16 clampedValue = (value > maxValue) ? maxValue : value;
@@ -1128,39 +1254,69 @@ void Widget_DrawEngineTemp(UG_S16 cx, UG_S16 cy, UG_S16 value) {
     UG_S16 ny = cy + (UG_S16)(needleLength * sin(needleRad));
     
     // Draw the main needle line
-    UG_DrawLine(cx, cy, nx, ny, C_RED);
+    UG_DrawNeedle(cx, cy, nx, ny, 4, C_ORANGE); // Needle width of 5 pixels 
     
     // Draw the center needle cap to anchor the line
-    UG_FillCircle(cx, cy, 12, C_RED);
-    UG_DrawCircle(cx, cy, 12, C_WHITE);
-    UG_FillCircle(cx, cy, 4, C_BLACK);
+    UG_FillCircle(cx, cy, 6, C_RED);
+    UG_DrawCircle(cx, cy, 6, C_WHITE);
+    UG_FillCircle(cx, cy, 2, C_BLACK);
+  }
+}
 
-    UG_DrawBMP(cx+5, cy+5, &eng_temp_icon);
+void Cache_Static_Parts(CarState* state){
+  Widget_DrawSpeedometer(620, 320, 0);
+  Widget_DrawEngineTemp(400, 240, 0);
+  Widget_DrawPowertrainGauge(180, 320, state->type, 0);
+  static_bg_drawn = true;
+}
+
+void DrawIcon_DMA2D(const UG_BMP* bmp, uint16_t x, uint16_t y) {
+    uint32_t destAddress = (uint32_t)fb[draw_buffer_idx] + (2 * ((y * FB_WIDTH) + x));
+    uint32_t srcAddress  = (uint32_t)bmp->p; 
+
+    uint32_t destOffset = FB_WIDTH - bmp->width;
+
+    hdma2d.Init.Mode         = DMA2D_M2M;             
+    hdma2d.Init.ColorMode    = DMA2D_OUTPUT_RGB565;   
+    hdma2d.Init.OutputOffset = destOffset; 
+    
+    if (HAL_DMA2D_Init(&hdma2d) != HAL_OK) {
+        // Handle Error
+    }
+
+    // 4. Configure the source image layer (RGB565)
+    hdma2d.LayerCfg[1].InputOffset    = 0;                   // Source image is contiguous in memory
+    hdma2d.LayerCfg[1].InputColorMode = DMA2D_INPUT_RGB565; 
+    hdma2d.LayerCfg[1].AlphaMode      = DMA2D_NO_MODIF_ALPHA;
+    hdma2d.LayerCfg[1].InputAlpha     = 0xFF; 
+    
+    if (HAL_DMA2D_ConfigLayer(&hdma2d, 1) != HAL_OK) {
+        // Handle Error
+    }
+
+    // SCB_CleanInvalidateDCache_by_Addr((uint32_t*)Framebuffer_Active, (SCREEN_WIDTH * 480 * 2));
+
+    // 6. Start the hardware transfer
+    if (HAL_DMA2D_Start(&hdma2d, srcAddress, destAddress, bmp->width, bmp->height) == HAL_OK) {
+        HAL_DMA2D_PollForTransfer(&hdma2d, 100); 
+    }
 }
 
 void RenderDashboard(CarState* state) {
-    // Clear screen to prevent ghosting
-    UG_FillScreen(C_BLACK); 
-    
-    // Draw Top Indicators
-    // Widget_DrawIndicators(250, 20, state);
-    
-    // Draw Right Speedometer (Center at 600, 240)
+    DrawIcon_DMA2D(&static_bg, 0, 0);
+      
     Widget_DrawSpeedometer(620, 320, state->speed);
-    
-    // Draw Center Console (Top-Left at 300, 110)
-    // Widget_DrawCenterConsole(300, 110, state);
     Widget_DrawEngineTemp(400, 240, 90);
-    
-    // Draw Left Powertrain Gauge (Center at 200, 240)
     Widget_DrawPowertrainGauge(180, 320, state->type, state->rpm_power);
     
-
-    UG_DrawBMP(0, 0, &turn_left_icon);
-    UG_DrawBMP(672, 0, &turn_right_icon);
-    UG_DrawBMP(480, 0, &hazard_icon);
-    UG_DrawBMP(140, 0, &daylight_icon);
-    UG_DrawBMP(220, 0, &drl_icon);
+    // UG_DrawBMP(0, 0, &turn_left_icon);
+    DrawIcon_DMA2D(&turn_left_icon, 0, 0);
+    DrawIcon_DMA2D(&turn_right_icon, 672, 0);
+    DrawIcon_DMA2D(&hazard_icon, 450, 0);
+    DrawIcon_DMA2D(&daylight_icon, 140, 0);
+    DrawIcon_DMA2D(&drl_icon, 220, 0);
+    DrawIcon_DMA2D(&parking_icon, 360, 0);
+    DrawIcon_DMA2D(&antistall_icon, 520, 0);
     // Force display update
     // UG_Update();
 }
@@ -1168,6 +1324,7 @@ void RenderDashboard(CarState* state) {
 
 /**
   * @brief  This function is executed in case of error occurrence.
+  * @param None
   * @retval None
   */
 void Error_Handler(void)
@@ -1177,6 +1334,7 @@ void Error_Handler(void)
   __disable_irq();
   while (1)
   {
+    
   }
   /* USER CODE END Error_Handler_Debug */
 }
