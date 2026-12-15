@@ -60,26 +60,26 @@ typedef struct {
 #define FB_WIDTH   800
 #define FB_HEIGHT  480
 
-#define BG_COLOR       0x000000  // black
-#define PANEL_COLOR    0x102050  // dark blue-gray
-#define BORDER_COLOR   0x183060  // slightly brighter border
+// #define BG_COLOR       0x000000  // black
+// #define PANEL_COLOR    0x102050  // dark blue-gray
+// #define BORDER_COLOR   0x183060  // slightly brighter border
 
-#define GREEN_COLOR    0x00FF00  // neon green
-#define CYAN_COLOR     0x00FFFF  // cyan
-#define YELLOW_COLOR   0xFFFF00  // yellow
-#define PURPLE_COLOR   0xCC00FF  // purple/magenta
+// #define GREEN_COLOR    0x00FF00  // neon green
+// #define CYAN_COLOR     0x00FFFF  // cyan
+// #define YELLOW_COLOR   0xFFFF00  // yellow
+// #define PURPLE_COLOR   0xCC00FF  // purple/magenta
 
-#define GRAY_COLOR     0x7B7D7B  // medium gray
-#define DARK_GRAY      0x394139  // dark gray
+// #define GRAY_COLOR     0x7B7D7B  // medium gray
+// #define DARK_GRAY      0x394139  // dark gray
 
 /* Color definitions for RGB888 */
-#define C_BLACK   0x000000
-#define C_WHITE   0xFFFFFF
-#define C_RED     0xFF0000
-#define C_GREEN   0x00FF00
-#define C_BLUE    0x0000FF
-// #define C_GRAY    0x222222
-#define C_YELLOW  0xFFFF00
+// #define C_BLACK   0x000000
+// #define C_WHITE   0xFFFFFF
+// #define C_RED     0xFF0000
+// #define C_GREEN   0x00FF00
+// #define C_BLUE    0x0000FF
+// // #define C_GRAY    0x222222
+// #define C_YELLOW  0xFFFF00
 // #define C_ORANGE  0xFF8800
 
 /* Warning Bitmasks */
@@ -203,6 +203,9 @@ FDCAN_RxHeaderTypeDef   RxHeader;
 uint8_t               RxData[8];
 
 uint32_t last_can_rx_time;
+
+uint8_t can_getdata_tmpl[8] = {0x02, 0x01, 0x0D, 0x0C, 0x05, 0x55, 0x55, 0x55};
+uint8_t can_geterr_tmpl[8] = {0x03, 0x01, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55};
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -337,23 +340,12 @@ static uint32_t SetPanelConfig(void)
 
 void FB_SetPixel(UG_S16 x, UG_S16 y, UG_COLOR color)
 {
-  if (x < 0 || y < 0 || x >= FB_WIDTH || y >= FB_HEIGHT)
-      return;
-
-  // Extract the Red, Green, and Blue channels from the 24-bit input
-  uint8_t r = (color >> 16) & 0xFF;
-  uint8_t g = (color >> 8) & 0xFF;
-  uint8_t b = color & 0xFF;
-
-  // Compress into 16-bit RGB565 format (5 bits Red, 6 bits Green, 5 bits Blue)
-  uint16_t color565 = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
-
-  // Write to the hidden back buffer
+  if (x < 0 || y < 0 || x >= FB_WIDTH || y >= FB_HEIGHT) return;
 
   if(!static_bg_drawn){
-    static_bg_buffer[y * FB_WIDTH + x] = color565;
+    static_bg_buffer[y * FB_WIDTH + x] = color;
   } else {
-    fb[draw_buffer_idx][y * FB_WIDTH + x] = color565;
+    fb[draw_buffer_idx][y * FB_WIDTH + x] = color;
   }
 }
 
@@ -413,6 +405,22 @@ int main(void)
     Error_Handler();
   }
 
+  if (HAL_FDCAN_Start(&hfdcan1) != HAL_OK) {
+    Error_Handler();
+  }
+  // Address & Identifier
+  TxHeader.Identifier = 0x7DF;              // OBD-II Broadcast Request ID
+  TxHeader.IdType = FDCAN_STANDARD_ID;      // 11-bit Standard ID (use FDCAN_EXTENDED_ID for 29-bit)
+  TxHeader.TxFrameType = FDCAN_DATA_FRAME;  // Transmit Data Frame
+  TxHeader.DataLength = FDCAN_DLC_BYTES_8;  // 8 Bytes payload
+
+  // Bitrate & Mode Configuration
+  TxHeader.FDFormat = FDCAN_CLASSIC_CAN;    // Set to FDCAN_FD_CAN if using CAN FD
+  TxHeader.BitRateSwitch = FDCAN_BRS_OFF;   // Turn OFF bitrate switching for standard OBD-II
+  TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+  TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+  TxHeader.MessageMarker = 0; 
+
   CarState state = {
     .type = CAR_TYPE_EV,
     .speed = 120,
@@ -433,7 +441,8 @@ int main(void)
   {
     // Dashboard_Draw();
     static uint32_t screen_update_tmr = 0;
-    if(HAL_GetTick() - screen_update_tmr > 33){
+    if(HAL_GetTick() - screen_update_tmr >= 33){
+      screen_update_tmr = HAL_GetTick();
       RenderDashboard(&state);
 
       // Swap the FB
@@ -450,7 +459,15 @@ int main(void)
           state.speed = 0;
       }
 
-      screen_update_tmr = HAL_GetTick();
+
+      if (HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) > 1) {
+        if (HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, can_getdata_tmpl) != HAL_OK) {
+            Error_Handler();
+        }
+        if (HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, can_geterr_tmpl) != HAL_OK) {
+            Error_Handler();
+        }
+      }
     }
 
     /* USER CODE END WHILE */
@@ -938,8 +955,29 @@ void HAL_FDCAN_RxFifo0MsgPendingCallback(FDCAN_HandleTypeDef *hcan)
   if (HAL_FDCAN_GetRxMessage(hcan, FDCAN_RX_FIFO0, &RxHeader, RxData) != HAL_OK){
     Error_Handler();
   }
-
+  if(RxHeader.Identifier == 0x7E8){
+    if(RxData[1] == 0x41){
+      switch(RxData[2]){
+        case 0x0C: // RPM
+          float RPM = (RxData[3] << 8 | RxData[4]) / 4.0f;
+          break;
+        case 0x0D: // Speed
+          uint8_t speed = RxData[3];
+          break;
+        case 0x05: // Coolant Temp
+          int8_t temp = RxData[3] - 40;
+          break;
+      }
+    }else if(RxData[1] == 0x43){
+      if(RxData[0] > 0x02){
+        uint16_t warnings[8];
+        for(uint8_t i = 2; i < RxData[0]; i+=2){
+          warnings[i/2] = (RxData[i] << 8) | RxData[i+1];
+        }
+      }
+    }
   last_can_rx_time = HAL_GetTick();
+  }
 }
 
 /* ========================================================= */
