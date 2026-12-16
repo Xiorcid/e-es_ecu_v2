@@ -22,6 +22,7 @@
 #ifndef __MAIN_H
 #define __MAIN_H
 
+#include "ugui_config.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -31,7 +32,9 @@ extern "C" {
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-// #include "stm32_lcd.h"
+#include "stdbool.h"
+#include "ugui.h"
+#include <stdint.h>
 /* USER CODE END Includes */
 
 /* Exported types ------------------------------------------------------------*/
@@ -73,7 +76,35 @@ void Error_Handler(void);
 #define CAN_STBY_GPIO_Port GPIOC
 
 /* USER CODE BEGIN Private defines */
+extern bool static_bg_drawn;
 
+typedef enum {
+    CAR_TYPE_GAS,
+    CAR_TYPE_EV
+} CarType;
+
+/* Master State Structure */
+typedef struct {
+    CarType type;
+    UG_S16 speed;         // km/h or mph
+    UG_S16 rpm_power;     // RPM (Gas) or kW (EV)
+    UG_U8 energy_level;   // 0-100% (Fuel tank or Battery SoC)
+    UG_S16 range;         // Remaining range in km/miles
+    UG_S16 vbat;          // Motor or Coolant temperature
+    UG_S16 temp;
+    bool eco;
+    bool cruise;
+    char gear;            // 'P', 'R', 'N', 'D'
+    UG_U16 warnings;      // Bitmask for indicators
+} CarState;
+
+#define WARN_CHECK_ENGINE 0x01
+#define WARN_BATTERY      0x02
+#define WARN_ABS          0x04
+#define WARN_OIL          0x08
+
+#define PI 3.14159265f
+#define DEG2RAD (PI / 180.0f)
 /* USER CODE END Private defines */
 
 #ifdef __cplusplus

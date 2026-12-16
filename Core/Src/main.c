@@ -27,69 +27,25 @@
 #include "ugui.h"
 #include "math.h"
 #include "bitmaps.h"
+#include "graphics.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 /* Powertrain Types */
-typedef enum {
-    CAR_TYPE_GAS,
-    CAR_TYPE_EV
-} CarType;
 
-/* Master State Structure */
-typedef struct {
-    CarType type;
-    UG_S16 speed;         // km/h or mph
-    UG_S16 rpm_power;     // RPM (Gas) or kW (EV)
-    UG_U8 energy_level;   // 0-100% (Fuel tank or Battery SoC)
-    UG_S16 range;         // Remaining range in km/miles
-    UG_S16 temp;          // Motor or Coolant temperature
-    char gear;            // 'P', 'R', 'N', 'D'
-    UG_U16 warnings;      // Bitmask for indicators
-} CarState;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 #define RPI_DISP_I2C_ADDR  (0x45 << 1) // 0x8A
+#define TOUCH_ADDR (0x38 << 1)
 #define RPI_REG_POWER      0x04
 #define RPI_REG_BACKLIGHT  0x86
 
 
 #define FB_WIDTH   800
 #define FB_HEIGHT  480
-
-// #define BG_COLOR       0x000000  // black
-// #define PANEL_COLOR    0x102050  // dark blue-gray
-// #define BORDER_COLOR   0x183060  // slightly brighter border
-
-// #define GREEN_COLOR    0x00FF00  // neon green
-// #define CYAN_COLOR     0x00FFFF  // cyan
-// #define YELLOW_COLOR   0xFFFF00  // yellow
-// #define PURPLE_COLOR   0xCC00FF  // purple/magenta
-
-// #define GRAY_COLOR     0x7B7D7B  // medium gray
-// #define DARK_GRAY      0x394139  // dark gray
-
-/* Color definitions for RGB888 */
-// #define C_BLACK   0x000000
-// #define C_WHITE   0xFFFFFF
-// #define C_RED     0xFF0000
-// #define C_GREEN   0x00FF00
-// #define C_BLUE    0x0000FF
-// // #define C_GRAY    0x222222
-// #define C_YELLOW  0xFFFF00
-// #define C_ORANGE  0xFF8800
-
-/* Warning Bitmasks */
-#define WARN_CHECK_ENGINE 0x01
-#define WARN_BATTERY      0x02
-#define WARN_ABS          0x04
-#define WARN_OIL          0x08
-
-#define PI 3.14159265f
-#define DEG2RAD (PI / 180.0f)
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -121,11 +77,34 @@ uint8_t draw_buffer_idx = 0; // Used for double buffering
 
 UG_GUI gui;
 
-
 UG_BMP eng_temp_icon = {
     .p = (void*)eng_temp_38x38, // Pointer to the pixel array
     .width = 38,                    // Image width in pixels
     .height = 38,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
+
+UG_BMP low_batt = {
+    .p = (void*)low_batt_63x63, // Pointer to the pixel array
+    .width = 63,                   // Image width in pixels
+    .height = 63,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
+
+UG_BMP limp_red = {
+    .p = (void*)limp_red_63x63, // Pointer to the pixel array
+    .width = 63,                   // Image width in pixels
+    .height = 63,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
+
+UG_BMP limp_yellow = {
+    .p = (void*)limp_yellow_63x63, // Pointer to the pixel array
+    .width = 63,                   // Image width in pixels
+    .height = 63,                   // Image height in pixels
     .bpp = 16,                     // Bits per pixel (16 for RGB565)
     .colors = BMP_RGB565           // Color format macro used by uGUI
 };
@@ -146,6 +125,39 @@ UG_BMP turn_left_icon = {
     .colors = BMP_RGB565           // Color format macro used by uGUI
 };
 
+UG_BMP cruise_active = {
+    .p = (void*)cruise_active_63x63, // Pointer to the pixel array
+    .width = 63,                   // Image width in pixels
+    .height = 63,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
+
+UG_BMP cruise_set = {
+    .p = (void*)cruise_set_63x63, // Pointer to the pixel array
+    .width = 63,                   // Image width in pixels
+    .height = 63,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
+
+UG_BMP eco_mode = {
+    .p = (void*)eco_mode_63x63, // Pointer to the pixel array
+    .width = 63,                   // Image width in pixels
+    .height = 63,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
+
+UG_BMP shift_icon = {
+    .p = (void*)shift_icon_rgb565, // Pointer to the pixel array
+    .width = 45,                   // Image width in pixels
+    .height = 160,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
+
+
 UG_BMP hazard_icon = {
     .p = (void*)hazard_icon_63x63, // Pointer to the pixel array
     .width = 63,                   // Image width in pixels
@@ -162,10 +174,18 @@ UG_BMP daylight_icon = {
     .colors = BMP_RGB565           // Color format macro used by uGUI
 };
 
+UG_BMP parking_sensor = {
+    .p = (void*)parking_sensor_63x63, // Pointer to the pixel array
+    .width = 63,                   // Image width in pixels
+    .height = 63,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
+
 UG_BMP drl_icon = {
     .p = (void*)drl_icon_128x64, // Pointer to the pixel array
-    .width = 128,                   // Image width in pixels
-    .height = 64,                   // Image height in pixels
+    .width = 112,                   // Image width in pixels
+    .height = 63,                   // Image height in pixels
     .bpp = 16,                     // Bits per pixel (16 for RGB565)
     .colors = BMP_RGB565           // Color format macro used by uGUI
 };
@@ -186,6 +206,16 @@ UG_BMP antistall_icon = {
     .colors = BMP_RGB565           // Color format macro used by uGUI
 };
 
+UG_BMP limiter_icon = {
+    .p = (void*)speed_limiter_icon_rgb565, // Pointer to the pixel array
+    .width = 63,                   // Image width in pixels
+    .height = 63,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
+
+
+
 UG_BMP static_bg = {
     .p = (void*)static_bg_buffer, // Pointer to the pixel array
     .width = FB_WIDTH,                   // Image width in pixels
@@ -203,6 +233,7 @@ FDCAN_RxHeaderTypeDef   RxHeader;
 uint8_t               RxData[8];
 
 uint32_t last_can_rx_time;
+
 
 uint8_t can_getdata_tmpl[8] = {0x02, 0x01, 0x0D, 0x0C, 0x05, 0x55, 0x55, 0x55};
 uint8_t can_geterr_tmpl[8] = {0x03, 0x01, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55};
@@ -261,6 +292,28 @@ void Enable_RPi_Backlight(void)
     {
         // Handle I2C Error
     }
+}
+
+bool Touch_Read(uint16_t *x, uint16_t *y)
+{
+    static bool lockbit = false;
+    uint8_t d[5];  // registers 0x02..0x06
+
+    if (HAL_I2C_Mem_Read(&hi2c1, TOUCH_ADDR, 0x02, I2C_MEMADD_SIZE_8BIT, d, sizeof(d), 10) != HAL_OK){
+      return false;
+    }    
+
+    uint8_t points = d[0] & 0x0F;
+    if (points == 0 || points > 10){ 
+      lockbit = false;
+      return false;
+    }
+    if (lockbit) return false;
+
+    *x = FB_WIDTH - (((d[1] & 0x0F) << 8) | d[2]);
+    *y = FB_HEIGHT - (((d[3] & 0x0F) << 8) | d[4]);
+    lockbit = true;
+    return true;
 }
 
 static uint32_t SetPanelConfig(void)
@@ -381,7 +434,7 @@ int main(void)
   PeriphCommonClock_Config();
 
   /* USER CODE BEGIN SysInit */
-  HAL_Delay(2000);
+  // HAL_Delay(2000);
   // __HAL_RCC_DSI_FORCE_RESET();
   // HAL_Delay(10);
   // __HAL_RCC_DSI_RELEASE_RESET();
@@ -441,7 +494,7 @@ int main(void)
   {
     // Dashboard_Draw();
     static uint32_t screen_update_tmr = 0;
-    if(HAL_GetTick() - screen_update_tmr >= 33){
+    if(HAL_GetTick() - screen_update_tmr >= 50){
       screen_update_tmr = HAL_GetTick();
       RenderDashboard(&state);
 
@@ -718,7 +771,10 @@ static void MX_DSIHOST_DSI_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN DSIHOST_Init 2 */
-
+  RCC_PeriphCLKInitTypeDef clk = {0};
+  clk.PeriphClockSelection = RCC_PERIPHCLK_DSI;
+  clk.DsiClockSelection    = RCC_DSICLKSOURCE_DSIPHY;
+  if (HAL_RCCEx_PeriphCLKConfig(&clk) != HAL_OK) Error_Handler();
   /* USER CODE END DSIHOST_Init 2 */
 
 }
@@ -980,333 +1036,13 @@ void HAL_FDCAN_RxFifo0MsgPendingCallback(FDCAN_HandleTypeDef *hcan)
   }
 }
 
-/* ========================================================= */
-/* MAIN UI                                                   */
-/* ========================================================= */
 
-void Widget_DrawPowertrainGauge(UG_S16 cx, UG_S16 cy, CarType type, UG_S16 value) {
-    UG_S16 maxValue = (type == CAR_TYPE_GAS) ? 8000 : 1000;
-    UG_S16 tickStep = (type == CAR_TYPE_GAS) ? 500 : 50; 
-    float startAngle = 150.0f;
-    float sweepAngle = 240.0f; 
-  if(!static_bg_drawn){
-    // 2. Draw the Gauge Background
-    UG_FillCircle(cx, cy, 140, C_GRAY);
-    UG_DrawCircle(cx, cy, 140, C_WHITE);
-    UG_FillCircle(cx, cy, 130, C_BLACK);
-
-    // 4. Draw the Scale (Ticks)
-    for (UG_S16 i = 0; i <= maxValue; i += tickStep) {
-        float percent = (float)i / maxValue;
-        float angleDeg = startAngle + (percent * sweepAngle);
-        float angleRad = angleDeg * DEG2RAD;
-
-         bool isMajorTick = (i % (tickStep * 2) == 0);
-        
-        // Define inner and outer radius of the tick marks
-        UG_S16 innerRad = isMajorTick ? 110 : 118; // Longer ticks for major intervals
-        UG_S16 outerRad = 125;
-        
-        // Color code the redline limits
-        UG_COLOR tickColor = C_WHITE;
-        if (type == CAR_TYPE_GAS && i >= 6500) tickColor = C_RED;      // Gas Redline
-        if (type == CAR_TYPE_EV && i >= 760) tickColor = C_ORANGE;     // EV High Power
-        
-        // Calculate X/Y coordinates for the line
-        UG_S16 x1 = cx + (UG_S16)(innerRad * cos(angleRad));
-        UG_S16 y1 = cy + (UG_S16)(innerRad * sin(angleRad));
-        UG_S16 x2 = cx + (UG_S16)(outerRad * cos(angleRad));
-        UG_S16 y2 = cy + (UG_S16)(outerRad * sin(angleRad));
-        
-        UG_DrawLine(x1, y1, x2, y2, tickColor);
-
-         if (isMajorTick) {
-            // 1. Convert the integer value to a string
-            char labelBuf[8];
-            snprintf(labelBuf, sizeof(labelBuf), "%d", i); 
-            
-            // 2. Define a radius for the text (closer to the center than the ticks)
-            UG_S16 textRad = 95; 
-            
-            // 3. Calculate the center anchor point for the text
-            UG_S16 text_x = cx + (UG_S16)(textRad * cos(angleRad));
-            UG_S16 text_y = cy + (UG_S16)(textRad * sin(angleRad));
-            
-            // 4. Offset the coordinates so the text is centered on the anchor point.
-            // Note: Adjust font_width and font_height to match your active uGUI font!
-            UG_FontSelect(&FONT_8X12);
-            UG_S16 font_width = 8;   // e.g., for FONT_8X16
-            UG_S16 font_height = 12; // e.g., for FONT_8X16
-            UG_S16 str_len = strlen(labelBuf);
-            
-            text_x -= (str_len * font_width) / 2;
-            text_y -= (font_height / 2);
-            
-            // 5. Set colors and draw
-            UG_SetForecolor(tickColor); 
-            // UG_SetBackcolor(C_BLACK); // Make sure your background matches the dashboard
-            
-            UG_PutString(text_x, text_y, labelBuf);
-        }
-    }
-  }else{
-    // 5. Draw the Pointer (Needle)
-    // Clamp the value so the needle doesn't break past the gauge scale
-    UG_S16 clampedValue = (value > maxValue) ? maxValue : value;
-    if (clampedValue < 0) clampedValue = 0;
-
-    float valPercent = (float)clampedValue / maxValue;
-    float needleAngleDeg = startAngle + (valPercent * sweepAngle);
-    float needleRad = needleAngleDeg * DEG2RAD;
-    
-    UG_S16 needleLength = 110;
-    UG_S16 nx = cx + (UG_S16)(needleLength * cos(needleRad));
-    UG_S16 ny = cy + (UG_S16)(needleLength * sin(needleRad));
-    
-    // Draw the main needle line
-    UG_COLOR needleColor  = (type == CAR_TYPE_GAS) ? C_ORANGE : C_RED;
-    UG_DrawNeedle(cx, cy, nx, ny, 8, needleColor); // Needle width of 5 pixels 
-    
-    // Draw the center needle cap to anchor the line
-    UG_FillCircle(cx, cy, 12, C_RED);
-    UG_DrawCircle(cx, cy, 12, C_WHITE);
-    UG_FillCircle(cx, cy, 4, C_BLACK);
-
-    // 6. Draw Digital Value & Labels Below Center
-    char valStr[16];
-    sprintf(valStr, "%d", value);
-    
-    UG_FontSelect(&FONT_22X36);
-    UG_SetForecolor(C_WHITE);
-    UG_SetBackcolor(C_BLACK);
-    
-    // Shift digital readout down so it isn't covered by the needle cap
-    UG_PutString(cx - 30, cy + 40, valStr); 
-    
-    UG_FontSelect(&FONT_12X16);
-    if (type == CAR_TYPE_GAS) {
-        UG_SetForecolor(C_ORANGE);
-        UG_PutString(cx - 15, cy + 85, "RPM");
-    } else {
-        UG_SetForecolor(C_GREEN);
-        UG_PutString(cx - 10, cy + 85, "W");
-    }
-  }
-}
-
-void Widget_DrawSpeedometer(UG_S16 cx, UG_S16 cy, UG_S16 value) {
-    UG_S16 maxValue = 40;
-    UG_S16 tickStep = 2; 
-    float startAngle = 150.0f;
-    float sweepAngle = 240.0f; 
-  if(!static_bg_drawn){
-    // 1. Establish Maximums and Tick Increments
-
-    
-    // 2. Draw the Gauge Background
-    UG_FillCircle(cx, cy, 140, C_GRAY);
-    UG_DrawCircle(cx, cy, 140, C_WHITE);
-    UG_FillCircle(cx, cy, 130, C_BLACK);
-
-    // 3. Define the Gauge Sweep Angles
-    // Note: In screen coordinates, Y increases downwards. 
-    // 0 deg = 3 o'clock, 90 deg = 6 o'clock.
-    // We sweep from 150 degrees (bottom-left) to 390 degrees (bottom-right).
-
-
-    // 4. Draw the Scale (Ticks)
-    for (UG_S16 i = 0; i <= maxValue; i += tickStep) {
-        float percent = (float)i / maxValue;
-        float angleDeg = startAngle + (percent * sweepAngle);
-        float angleRad = angleDeg * DEG2RAD;
-
-        // Check if this is a major tick interval
-        bool isMajorTick = (i % (tickStep * 2) == 0);
-        
-        // Define inner and outer radius of the tick marks
-        UG_S16 innerRad = isMajorTick ? 110 : 118; // Longer ticks for major intervals
-        UG_S16 outerRad = 125;
-        
-        // Color code the redline limits
-        UG_COLOR tickColor = C_WHITE;
-        if (i >= 35) tickColor = C_RED;      // Gas Redline
-        
-        // Calculate X/Y coordinates for the line
-        UG_S16 x1 = cx + (UG_S16)(innerRad * cos(angleRad));
-        UG_S16 y1 = cy + (UG_S16)(innerRad * sin(angleRad));
-        UG_S16 x2 = cx + (UG_S16)(outerRad * cos(angleRad));
-        UG_S16 y2 = cy + (UG_S16)(outerRad * sin(angleRad));
-        
-        UG_DrawLine(x1, y1, x2, y2, tickColor);
-
-         if (isMajorTick) {
-            // 1. Convert the integer value to a string
-            char labelBuf[8];
-            snprintf(labelBuf, sizeof(labelBuf), "%d", i); 
-            
-            // 2. Define a radius for the text (closer to the center than the ticks)
-            UG_S16 textRad = 95; 
-            
-            // 3. Calculate the center anchor point for the text
-            UG_S16 text_x = cx + (UG_S16)(textRad * cos(angleRad));
-            UG_S16 text_y = cy + (UG_S16)(textRad * sin(angleRad));
-            
-            // 4. Offset the coordinates so the text is centered on the anchor point.
-            // Note: Adjust font_width and font_height to match your active uGUI font!
-            UG_FontSelect(&FONT_12X20);
-            UG_S16 font_width = 12;   // e.g., for FONT_12X20
-            UG_S16 font_height = 20; // e.g., for FONT_12X20
-            UG_S16 str_len = strlen(labelBuf);
-            
-            text_x -= (str_len * font_width) / 2;
-            text_y -= (font_height / 2);
-            
-            // 5. Set colors and draw
-            UG_SetForecolor(tickColor); 
-            // UG_SetBackcolor(C_BLACK); // Make sure your background matches the dashboard
-            
-            UG_PutString(text_x, text_y, labelBuf);
-        }
-    }
-  }else{    // 5. Draw the Pointer (Needle)
-    // Clamp the value so the needle doesn't break past the gauge scale
-    UG_S16 clampedValue = (value > maxValue) ? maxValue : value;
-    if (clampedValue < 0) clampedValue = 0;
-
-    float valPercent = (float)clampedValue / maxValue;
-    float needleAngleDeg = startAngle + (valPercent * sweepAngle);
-    float needleRad = needleAngleDeg * DEG2RAD;
-    
-    UG_S16 needleLength = 110;
-    UG_S16 nx = cx + (UG_S16)(needleLength * cos(needleRad));
-    UG_S16 ny = cy + (UG_S16)(needleLength * sin(needleRad));
-    
-    // Draw the main needle line
-    UG_DrawNeedle(cx, cy, nx, ny, 8, C_ORANGE); // Needle width of 5 pixels 
-    
-    // Draw the center needle cap to anchor the line
-    UG_FillCircle(cx, cy, 12, C_RED);
-    UG_DrawCircle(cx, cy, 12, C_WHITE);
-    UG_FillCircle(cx, cy, 4, C_BLACK);
-
-    // 6. Draw Digital Value & Labels Below Center
-    char valStr[16];
-    sprintf(valStr, "%d", value);
-    
-    UG_FontSelect(&FONT_22X36);
-    UG_SetForecolor(C_WHITE);
-    UG_SetBackcolor(C_BLACK);
-    
-    // Shift digital readout down so it isn't covered by the needle cap
-    UG_PutString(cx - 30, cy + 40, valStr); 
-    
-    UG_FontSelect(&FONT_12X16);
-    UG_SetForecolor(C_ORANGE);
-    UG_PutString(cx - 15, cy + 85, "km/h");
-  }
-}
-
-void Widget_DrawEngineTemp(UG_S16 cx, UG_S16 cy, UG_S16 value) {
-    // 1. Establish Maximums and Tick Increments
-    UG_S16 maxValue = 120;
-    UG_S16 tickStep = 20; 
-
-    float startAngle = 210.0f;
-    float sweepAngle = 120.0f; 
-    if(!static_bg_drawn){
-
-    
-    // 2. Draw the Gauge Background
-    UG_FillCircle(cx, cy, 70, C_GRAY);
-    UG_DrawCircle(cx, cy, 70, C_WHITE);
-    UG_FillCircle(cx, cy, 65, C_BLACK);
-
-    // 4. Draw the Scale (Ticks)
-    for (UG_S16 i = 0; i <= maxValue; i += tickStep) {
-        float percent = (float)i / maxValue;
-        float angleDeg = startAngle + (percent * sweepAngle);
-        float angleRad = angleDeg * DEG2RAD;
-        
-        // Check if this is a major tick interval
-        bool isMajorTick = (i % (tickStep * 2) == 0);
-        
-        // Define inner and outer radius of the tick marks
-        UG_S16 innerRad = isMajorTick ? 55 : 59; // Longer ticks for major intervals
-        UG_S16 outerRad = 62;
-        
-        // Color code the redline limits
-        UG_COLOR tickColor = C_WHITE;
-        if (i >= 100) tickColor = C_RED;      // Gas Redline
-        
-        // Calculate X/Y coordinates for the line
-        UG_S16 x1 = cx + (UG_S16)(innerRad * cos(angleRad));
-        UG_S16 y1 = cy + (UG_S16)(innerRad * sin(angleRad));
-        UG_S16 x2 = cx + (UG_S16)(outerRad * cos(angleRad));
-        UG_S16 y2 = cy + (UG_S16)(outerRad * sin(angleRad));
-        
-        UG_DrawLine(x1, y1, x2, y2, tickColor);
-        
-        // --- ADD LABELS ON MAJOR TICKS ---
-        if (isMajorTick) {
-            // 1. Convert the integer value to a string
-            char labelBuf[8];
-            snprintf(labelBuf, sizeof(labelBuf), "%d", i); 
-            
-            // 2. Define a radius for the text (closer to the center than the ticks)
-            UG_S16 textRad = 40; 
-            
-            // 3. Calculate the center anchor point for the text
-            UG_S16 text_x = cx + (UG_S16)(textRad * cos(angleRad));
-            UG_S16 text_y = cy + (UG_S16)(textRad * sin(angleRad));
-            
-            // 4. Offset the coordinates so the text is centered on the anchor point.
-            // Note: Adjust font_width and font_height to match your active uGUI font!
-            UG_FontSelect(&FONT_8X12);
-            UG_S16 font_width = 8;   // e.g., for FONT_8X12
-            UG_S16 font_height = 12; // e.g., for FONT_8X12
-            UG_S16 str_len = strlen(labelBuf);
-            
-            text_x -= (str_len * font_width) / 2;
-            text_y -= (font_height / 2);
-            
-            // 5. Set colors and draw
-            UG_SetForecolor(tickColor); 
-            // UG_SetBackcolor(C_BLACK); // Make sure your background matches the dashboard
-            
-            UG_PutString(text_x, text_y, labelBuf);
-        }
-    }
-    UG_DrawBMP(cx+5, cy+5, &eng_temp_icon);
-  }else{
-    // 5. Draw the Pointer (Needle)
-    // Clamp the value so the needle doesn't break past the gauge scale
-    UG_S16 clampedValue = (value > maxValue) ? maxValue : value;
-    if (clampedValue < 0) clampedValue = 0;
-
-    float valPercent = (float)clampedValue / maxValue;
-    float needleAngleDeg = startAngle + (valPercent * sweepAngle);
-    float needleRad = needleAngleDeg * DEG2RAD;
-    
-    UG_S16 needleLength = 55;
-    UG_S16 nx = cx + (UG_S16)(needleLength * cos(needleRad));
-    UG_S16 ny = cy + (UG_S16)(needleLength * sin(needleRad));
-    
-    // Draw the main needle line
-    UG_DrawNeedle(cx, cy, nx, ny, 4, C_ORANGE); // Needle width of 5 pixels 
-    
-    // Draw the center needle cap to anchor the line
-    UG_FillCircle(cx, cy, 6, C_RED);
-    UG_DrawCircle(cx, cy, 6, C_WHITE);
-    UG_FillCircle(cx, cy, 2, C_BLACK);
-  }
-}
-
-void Cache_Static_Parts(CarState* state){
-  Widget_DrawSpeedometer(620, 320, 0);
-  Widget_DrawEngineTemp(400, 240, 0);
-  Widget_DrawPowertrainGauge(180, 320, state->type, 0);
-  static_bg_drawn = true;
-}
+// void Cache_Static_Parts(CarState* state){
+//   Widget_DrawSpeedometer(620, 320, 0);
+//   Widget_DrawVBAT(400, 240, 0);
+//   Widget_DrawPowertrainGauge(180, 320, state->type, 0);
+//   static_bg_drawn = true;
+// }
 
 void DrawIcon_DMA2D(const UG_BMP* bmp, uint16_t x, uint16_t y) {
     uint32_t destAddress = (uint32_t)fb[draw_buffer_idx] + (2 * ((y * FB_WIDTH) + x));
@@ -1343,20 +1079,46 @@ void DrawIcon_DMA2D(const UG_BMP* bmp, uint16_t x, uint16_t y) {
 void RenderDashboard(CarState* state) {
     DrawIcon_DMA2D(&static_bg, 0, 0);
       
-    Widget_DrawSpeedometer(620, 320, state->speed);
-    Widget_DrawEngineTemp(400, 240, 90);
-    Widget_DrawPowertrainGauge(180, 320, state->type, state->rpm_power);
+    Draw_Dynamic_Parts(state);
+
+    uint16_t tx, ty;
+    if (Touch_Read(&tx, &ty)) {
+      char buf[10];
+      sprintf(buf, "%d, %d\0", tx, ty);
+      UG_SetForecolor(C_WHITE);
+      UG_PutString(40, 80, buf);
+      if(tx > 400 && ty > 75 && tx < 463 && ty <138){
+        state->cruise = !state->cruise;
+      }
+
+      if(tx > 560 && ty > 75 && tx < 623 && ty <138){
+        state->eco = !state->eco;
+      }
+    }
+
+    DrawIcon_DMA2D(&turn_left_icon, 0, 1);
+    DrawIcon_DMA2D(&turn_right_icon, 672, 1);
+    DrawIcon_DMA2D(&hazard_icon, 240, 1);
+    DrawIcon_DMA2D(&daylight_icon, 160, 1);
+    DrawIcon_DMA2D(&limiter_icon, 320, 1);
+    DrawIcon_DMA2D(&parking_sensor, 400, 1);
+
+    if(state->cruise){
+      DrawIcon_DMA2D(&cruise_active, 400, 75);
+    }else{
+      DrawIcon_DMA2D(&cruise_set, 400, 75);
+    }
+
+    DrawIcon_DMA2D(&low_batt, 480, 75);
+
+    if(state->eco){
+      DrawIcon_DMA2D(&eco_mode, 560, 75);
+    }
+    DrawIcon_DMA2D(&limp_red, 640, 75);
     
-    // UG_DrawBMP(0, 0, &turn_left_icon);
-    DrawIcon_DMA2D(&turn_left_icon, 0, 0);
-    DrawIcon_DMA2D(&turn_right_icon, 672, 0);
-    DrawIcon_DMA2D(&hazard_icon, 450, 0);
-    DrawIcon_DMA2D(&daylight_icon, 140, 0);
-    DrawIcon_DMA2D(&drl_icon, 220, 0);
-    DrawIcon_DMA2D(&parking_icon, 360, 0);
-    DrawIcon_DMA2D(&antistall_icon, 520, 0);
-    // Force display update
-    // UG_Update();
+
+    Widget_DrawPRND(state, 352, 150);
+    // Widget_ErrorCodes(state, 30, 75);
 }
 /* USER CODE END 4 */
 
