@@ -83,19 +83,27 @@ typedef enum {
     CAR_TYPE_EV
 } CarType;
 
+typedef enum {
+    GEAR_P,
+    GEAR_R,
+    GEAR_N,
+    GEAR_D
+} Gear;
+
+typedef enum{
+    TEST
+} Errors;
+
 /* Master State Structure */
 typedef struct {
-    CarType type;
-    UG_S16 speed;         // km/h or mph
-    UG_S16 rpm_power;     // RPM (Gas) or kW (EV)
-    UG_U8 energy_level;   // 0-100% (Fuel tank or Battery SoC)
-    UG_S16 range;         // Remaining range in km/miles
-    UG_S16 vbat;          // Motor or Coolant temperature
-    UG_S16 temp;
+    float speed;         
+    float power;   
+    float vbat;
     bool eco;
     bool cruise;
-    char gear;            // 'P', 'R', 'N', 'D'
-    UG_U16 warnings;      // Bitmask for indicators
+    float cruise_speed;
+    uint8_t gear;          
+    uint8_t errors[20];
 } CarState;
 
 #define WARN_CHECK_ENGINE 0x01

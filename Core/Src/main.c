@@ -46,6 +46,9 @@
 
 #define FB_WIDTH   800
 #define FB_HEIGHT  480
+ 
+
+#define INCLUDE_DEBUG_INFO
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -72,6 +75,7 @@ uint16_t fb[2][FB_HEIGHT * FB_WIDTH];
 
 uint16_t static_bg_buffer[FB_WIDTH*FB_HEIGHT]; // Buffer for static background elements
 bool static_bg_drawn = false;
+bool swap_pending = false;
 
 uint8_t draw_buffer_idx = 0; // Used for double buffering
 
@@ -254,6 +258,7 @@ static void MX_I2C1_Init(void);
 void Dashboard_Draw(void);
 void RenderDashboard(CarState* state);
 void Cache_Static_Parts(CarState* state);
+void DMA2D_Config(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -294,25 +299,27 @@ void Enable_RPi_Backlight(void)
     }
 }
 
-bool Touch_Read(uint16_t *x, uint16_t *y)
-{
-    static bool lockbit = false;
-    uint8_t d[5];  // registers 0x02..0x06
+typedef struct{
+  bool Present;
+  bool lockbit;
+  uint16_t X;
+  uint16_t Y;
+  uint8_t d[5];
+} Touch;
 
-    if (HAL_I2C_Mem_Read(&hi2c1, TOUCH_ADDR, 0x02, I2C_MEMADD_SIZE_8BIT, d, sizeof(d), 10) != HAL_OK){
+Touch touch = {
+  .Present = false,
+  .lockbit = false,
+  .X = 0,
+  .Y = 0,
+  .d = {0},
+};
+
+bool Touch_Read()
+{
+    if (HAL_I2C_Mem_Read_IT(&hi2c1, TOUCH_ADDR, 0x02, I2C_MEMADD_SIZE_8BIT, touch.d, sizeof(touch.d)) != HAL_OK){
       return false;
     }    
-
-    uint8_t points = d[0] & 0x0F;
-    if (points == 0 || points > 10){ 
-      lockbit = false;
-      return false;
-    }
-    if (lockbit) return false;
-
-    *x = FB_WIDTH - (((d[1] & 0x0F) << 8) | d[2]);
-    *y = FB_HEIGHT - (((d[3] & 0x0F) << 8) | d[4]);
-    lockbit = true;
     return true;
 }
 
@@ -434,11 +441,6 @@ int main(void)
   PeriphCommonClock_Config();
 
   /* USER CODE BEGIN SysInit */
-  // HAL_Delay(2000);
-  // __HAL_RCC_DSI_FORCE_RESET();
-  // HAL_Delay(10);
-  // __HAL_RCC_DSI_RELEASE_RESET();
-
   memset(fb, 0, sizeof(fb));
   memset(static_bg_buffer, 0, sizeof(static_bg_buffer));
   /* USER CODE END SysInit */
@@ -453,6 +455,8 @@ int main(void)
   MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
   UG_Init(&gui, FB_SetPixel, FB_WIDTH, FB_HEIGHT);
+
+  DMA2D_Config();
 
   if(SetPanelConfig() != 0){
     Error_Handler();
@@ -475,14 +479,14 @@ int main(void)
   TxHeader.MessageMarker = 0; 
 
   CarState state = {
-    .type = CAR_TYPE_EV,
-    .speed = 120,
-    .rpm_power = 80,
-    .energy_level = 75,
-    .range = 250,
-    .temp = 35,
-    .gear = 'D',
-    .warnings = WARN_CHECK_ENGINE | WARN_BATTERY
+    .speed = 0,         
+    .power = 0,   
+    .vbat = 56,
+    .eco = false,
+    .cruise = false,
+    .cruise_speed = 20,
+    .gear = GEAR_D,         
+    .errors = {0}
   };
 
   Cache_Static_Parts(&state);
@@ -492,27 +496,25 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    // Dashboard_Draw();
+    if (!swap_pending){
+        RenderDashboard(&state);
+
+        HAL_LTDC_SetAddress_NoReload(&hltdc, (uint32_t)fb[draw_buffer_idx], 0);
+        
+        swap_pending = 1;
+        HAL_LTDC_Reload(&hltdc, LTDC_RELOAD_VERTICAL_BLANKING);
+
+        if (state.power < 1000) {
+            state.power += 25;
+            state.speed += 1;
+        } else {
+            state.power = 0;
+            state.speed = 0;
+        }
+    }
+
     static uint32_t screen_update_tmr = 0;
     if(HAL_GetTick() - screen_update_tmr >= 50){
-      screen_update_tmr = HAL_GetTick();
-      RenderDashboard(&state);
-
-      // Swap the FB
-      HAL_LTDC_SetAddress(&hltdc, (uint32_t)fb[draw_buffer_idx], 0);
-      draw_buffer_idx = !draw_buffer_idx;
-
-
-      // HAL_GPIO_TogglePin(CAN_STBY_GPIO_Port, CAN_STBY_Pin);
-      if(state.rpm_power < 1000){
-          state.rpm_power += 25;
-          state.speed += 1;
-      } else {
-          state.rpm_power = 0;
-          state.speed = 0;
-      }
-
-
       if (HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) > 1) {
         if (HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, can_getdata_tmpl) != HAL_OK) {
             Error_Handler();
@@ -838,7 +840,7 @@ static void MX_I2C1_Init(void)
 
   /* USER CODE END I2C1_Init 1 */
   hi2c1.Instance = I2C1;
-  hi2c1.Init.Timing = 0x30909DEC;
+  hi2c1.Init.Timing = 0x00F07BFF;
   hi2c1.Init.OwnAddress1 = 0;
   hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
   hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
@@ -1036,6 +1038,37 @@ void HAL_FDCAN_RxFifo0MsgPendingCallback(FDCAN_HandleTypeDef *hcan)
   }
 }
 
+void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
+{
+    if (hi2c->Instance == I2C1) {
+      uint8_t points = touch.d[0] & 0x0F;
+      if (points == 0 || points > 10){ 
+        touch.lockbit = false;
+        touch.Present = false;
+        return;
+      }
+      if (touch.lockbit){ 
+        touch.Present = false;
+        return;
+      }
+
+      touch.X = FB_WIDTH - (((touch.d[1] & 0x0F) << 8) | touch.d[2]);
+      touch.Y = FB_HEIGHT - (((touch.d[3] & 0x0F) << 8) | touch.d[4]);
+      touch.lockbit = true;
+      touch.Present = true;
+    }
+}
+
+void HAL_LTDC_ReloadEventCallback(LTDC_HandleTypeDef *hltdc)
+{
+    if (hltdc->Instance == LTDC)
+    {
+        draw_buffer_idx = !draw_buffer_idx;
+
+        swap_pending = 0; // Safe to draw the next frame into the new back_buffer_idx
+    }
+}
+
 
 // void Cache_Static_Parts(CarState* state){
 //   Widget_DrawSpeedometer(620, 320, 0);
@@ -1044,21 +1077,15 @@ void HAL_FDCAN_RxFifo0MsgPendingCallback(FDCAN_HandleTypeDef *hcan)
 //   static_bg_drawn = true;
 // }
 
-void DrawIcon_DMA2D(const UG_BMP* bmp, uint16_t x, uint16_t y) {
-    uint32_t destAddress = (uint32_t)fb[draw_buffer_idx] + (2 * ((y * FB_WIDTH) + x));
-    uint32_t srcAddress  = (uint32_t)bmp->p; 
-
-    uint32_t destOffset = FB_WIDTH - bmp->width;
-
+void DMA2D_Config(void){
     hdma2d.Init.Mode         = DMA2D_M2M;             
     hdma2d.Init.ColorMode    = DMA2D_OUTPUT_RGB565;   
-    hdma2d.Init.OutputOffset = destOffset; 
+    hdma2d.Init.OutputOffset = 0; 
     
     if (HAL_DMA2D_Init(&hdma2d) != HAL_OK) {
         // Handle Error
     }
 
-    // 4. Configure the source image layer (RGB565)
     hdma2d.LayerCfg[1].InputOffset    = 0;                   // Source image is contiguous in memory
     hdma2d.LayerCfg[1].InputColorMode = DMA2D_INPUT_RGB565; 
     hdma2d.LayerCfg[1].AlphaMode      = DMA2D_NO_MODIF_ALPHA;
@@ -1068,30 +1095,46 @@ void DrawIcon_DMA2D(const UG_BMP* bmp, uint16_t x, uint16_t y) {
         // Handle Error
     }
 
-    // SCB_CleanInvalidateDCache_by_Addr((uint32_t*)Framebuffer_Active, (SCREEN_WIDTH * 480 * 2));
+}
 
-    // 6. Start the hardware transfer
+void DrawIcon_DMA2D(const UG_BMP* bmp, uint16_t x, uint16_t y) {
+    uint32_t destAddress = (uint32_t)fb[draw_buffer_idx] + (2 * ((y * FB_WIDTH) + x));
+    uint32_t srcAddress  = (uint32_t)bmp->p; 
+
+    uint32_t destOffset = FB_WIDTH - bmp->width;
+
+    hdma2d.Init.OutputOffset = destOffset; 
+    
+    if (HAL_DMA2D_Init(&hdma2d) != HAL_OK) {
+        // Handle Error
+    }
+
     if (HAL_DMA2D_Start(&hdma2d, srcAddress, destAddress, bmp->width, bmp->height) == HAL_OK) {
         HAL_DMA2D_PollForTransfer(&hdma2d, 100); 
     }
 }
 
 void RenderDashboard(CarState* state) {
+    uint32_t tmr = HAL_GetTick();
+
     DrawIcon_DMA2D(&static_bg, 0, 0);
-      
+    
+    Touch_Read();
+
     Draw_Dynamic_Parts(state);
 
-    uint16_t tx, ty;
-    if (Touch_Read(&tx, &ty)) {
-      char buf[10];
-      sprintf(buf, "%d, %d\0", tx, ty);
-      UG_SetForecolor(C_WHITE);
-      UG_PutString(40, 80, buf);
-      if(tx > 400 && ty > 75 && tx < 463 && ty <138){
+    if (touch.Present) {
+      #ifdef INCLUDE_DEBUG_INFO
+        char buf[10];
+        sprintf(buf, "%d, %d\0", touch.X, touch.Y);
+        UG_SetForecolor(C_WHITE);
+        UG_PutString(40, 80, buf);
+      #endif
+      if(touch.X > 400 && touch.Y > 75 && touch.X < 463 && touch.Y <138){
         state->cruise = !state->cruise;
       }
 
-      if(tx > 560 && ty > 75 && tx < 623 && ty <138){
+      if(touch.X > 560 && touch.Y > 75 && touch.X < 623 && touch.Y <138){
         state->eco = !state->eco;
       }
     }
@@ -1118,6 +1161,14 @@ void RenderDashboard(CarState* state) {
     
 
     Widget_DrawPRND(state, 352, 150);
+
+    #ifdef INCLUDE_DEBUG_INFO
+        char tmr_buf[10];
+        uint8_t ms = HAL_GetTick() - tmr;
+        sprintf(tmr_buf, "%d\0", ms);
+        UG_SetForecolor(C_WHITE);
+        UG_PutString(40, 95, tmr_buf);
+    #endif
     // Widget_ErrorCodes(state, 30, 75);
 }
 /* USER CODE END 4 */

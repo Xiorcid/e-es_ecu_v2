@@ -5,9 +5,9 @@
 /* MAIN UI                                                   */
 /* ========================================================= */
 
-void Widget_DrawPowertrainGauge(UG_S16 cx, UG_S16 cy, CarType type, UG_S16 value) {
-    UG_S16 maxValue = (type == CAR_TYPE_GAS) ? 8000 : 1000;
-    UG_S16 tickStep = (type == CAR_TYPE_GAS) ? 500 : 50; 
+void Widget_DrawPowertrainGauge(UG_S16 cx, UG_S16 cy, UG_S16 value) {
+    UG_S16 maxValue = 1000;
+    UG_S16 tickStep = 50; 
     float startAngle = 150.0f;
     float sweepAngle = 240.0f; 
   if(!static_bg_drawn){
@@ -30,8 +30,7 @@ void Widget_DrawPowertrainGauge(UG_S16 cx, UG_S16 cy, CarType type, UG_S16 value
         
         // Color code the redline limits
         UG_COLOR tickColor = C_WHITE;
-        if (type == CAR_TYPE_GAS && i >= 6500) tickColor = C_RED;      // Gas Redline
-        if (type == CAR_TYPE_EV && i >= 760) tickColor = C_ORANGE;     // EV High Power
+        if (i >= 760) tickColor = C_ORANGE;     // EV High Power
         
         // Calculate X/Y coordinates for the line
         UG_S16 x1 = cx + (UG_S16)(innerRad * cos(angleRad));
@@ -85,7 +84,7 @@ void Widget_DrawPowertrainGauge(UG_S16 cx, UG_S16 cy, CarType type, UG_S16 value
     UG_S16 ny = cy + (UG_S16)(needleLength * sin(needleRad));
     
     // Draw the main needle line
-    UG_COLOR needleColor  = (type == CAR_TYPE_GAS) ? C_ORANGE : C_RED;
+    UG_COLOR needleColor  = C_RED;
     UG_DrawNeedle(cx, cy, nx, ny, 8, needleColor); // Needle width of 5 pixels 
     
     // Draw the center needle cap to anchor the line
@@ -105,17 +104,13 @@ void Widget_DrawPowertrainGauge(UG_S16 cx, UG_S16 cy, CarType type, UG_S16 value
     UG_PutString(cx - 30, cy + 40, valStr); 
     
     UG_FontSelect(&FONT_12X16);
-    if (type == CAR_TYPE_GAS) {
-        UG_SetForecolor(C_ORANGE);
-        UG_PutString(cx - 15, cy + 85, "RPM");
-    } else {
-        UG_SetForecolor(C_GREEN);
-        UG_PutString(cx - 10, cy + 85, "W");
-    }
+    UG_SetForecolor(C_GREEN);
+    UG_PutString(cx - 10, cy + 85, "W");
+    
   }
 }
 
-void Widget_DrawSpeedometer(UG_S16 cx, UG_S16 cy, UG_S16 value) {
+void Widget_DrawSpeedometer(UG_S16 cx, UG_S16 cy, CarState* state) {
     UG_S16 maxValue = 40;
     UG_S16 tickStep = 2; 
     float startAngle = 150.0f;
@@ -191,7 +186,7 @@ void Widget_DrawSpeedometer(UG_S16 cx, UG_S16 cy, UG_S16 value) {
     }
   }else{    // 5. Draw the Pointer (Needle)
     bool is_cruise_set = true;
-    UG_S16 cruise_value = 20;
+    UG_S16 cruise_value = state->cruise_speed;
     if(is_cruise_set){
 
         UG_S16 clampedValue = (cruise_value > maxValue) ? maxValue : cruise_value;
@@ -210,7 +205,7 @@ void Widget_DrawSpeedometer(UG_S16 cx, UG_S16 cy, UG_S16 value) {
     }
 
     // Clamp the value so the needle doesn't break past the gauge scale
-    UG_S16 clampedValue = (value > maxValue) ? maxValue : value;
+    UG_S16 clampedValue = (state->speed > maxValue) ? maxValue : state->speed;
     if (clampedValue < 0) clampedValue = 0;
 
     float valPercent = (float)clampedValue / maxValue;
@@ -232,7 +227,7 @@ void Widget_DrawSpeedometer(UG_S16 cx, UG_S16 cy, UG_S16 value) {
 
     // 6. Draw Digital Value & Labels Below Center
     char valStr[16];
-    sprintf(valStr, "%d", value);
+    sprintf(valStr, "%d", state->speed);
     
     UG_FontSelect(&FONT_22X36);
     UG_SetForecolor(C_WHITE);
@@ -347,14 +342,14 @@ void Widget_DrawVBAT(UG_S16 cx, UG_S16 cy, UG_S16 value) {
 void Cache_Static_Parts(CarState* state){
   Widget_DrawSpeedometer(620, 320, 0);
   Widget_DrawVBAT(400, 400, 0);
-  Widget_DrawPowertrainGauge(180, 320, state->type, 0);
+  Widget_DrawPowertrainGauge(180, 320, 0);
   static_bg_drawn = true;
 }
 
 void Draw_Dynamic_Parts(CarState* state){
-  Widget_DrawSpeedometer(620, 320, state->speed);
+  Widget_DrawSpeedometer(620, 320, state);
   Widget_DrawVBAT(400, 400, state->vbat);
-  Widget_DrawPowertrainGauge(180, 320, state->type, state->rpm_power);
+  Widget_DrawPowertrainGauge(180, 320, state->power);
 }
 
 void Widget_DrawPRND(CarState* state, UG_S16 x, UG_S16 y) {
@@ -367,7 +362,7 @@ void Widget_DrawPRND(CarState* state, UG_S16 x, UG_S16 y) {
 
     switch (state->gear)
     {
-    case 'P':
+    case GEAR_P:
         UG_SetForecolor(C_RED);
         UG_PutString(x+64, y, "P\0");
         UG_SetForecolor(C_WHITE);
@@ -376,7 +371,7 @@ void Widget_DrawPRND(CarState* state, UG_S16 x, UG_S16 y) {
         UG_PutString(x, y+120, "D\0");
         break;
 
-    case 'R':
+    case GEAR_R:
         UG_PutString(x+64, y, "P\0");
         UG_SetForecolor(C_GREEN);
         UG_PutString(x, y, "R\0");
@@ -385,7 +380,7 @@ void Widget_DrawPRND(CarState* state, UG_S16 x, UG_S16 y) {
         UG_PutString(x, y+120, "D\0");
         break;
 
-    case 'N':
+    case GEAR_N:
         UG_PutString(x+64, y, "P\0");
         UG_PutString(x, y, "R\0");
         UG_SetForecolor(C_YELLOW);
@@ -394,7 +389,7 @@ void Widget_DrawPRND(CarState* state, UG_S16 x, UG_S16 y) {
         UG_PutString(x, y+120, "D\0");
         break;
 
-    case 'D':
+    case GEAR_D:
         UG_PutString(x+64, y, "P\0");
         UG_PutString(x, y, "R\0");
         UG_PutString(x, y+60, "N\0");
