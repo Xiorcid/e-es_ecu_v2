@@ -1,6 +1,79 @@
 #include "graphics.h"
 #include "main.h"
 #include "stdbool.h"
+#include "stdint.h"
+
+#include "park_frames.h"
+
+extern JPEG_HandleTypeDef hjpeg;
+
+#define JPEG_WIDTH      240
+#define JPEG_HEIGHT     240
+#define LCD_STRIDE      800
+#define JPEG_BUF_SIZE   (240 * 240 * 3 / 2)
+
+#define BG_COLOR 0x0841
+
+extern uint8_t draw_buffer_idx;
+extern uint16_t fb[2][800 * 480]; 
+
+static uint8_t ycbcr[86400] __attribute__((aligned(4)));
+
+static DMA2D_HandleTypeDef hdma2d_jpeg = { .Instance = DMA2D };
+
+HAL_StatusTypeDef show_frame(int frame, uint32_t x, uint32_t y)
+{
+    HAL_StatusTypeDef st;
+
+    st = HAL_JPEG_Decode(&hjpeg, (uint8_t *)park_jpg[frame],
+                         park_jpg_len[frame], ycbcr, sizeof(ycbcr), 1000);
+    if (st != HAL_OK) return st;
+
+    // let any transfer of yours finish first
+    uint32_t t0 = HAL_GetTick();
+    while (DMA2D->CR & DMA2D_CR_START) {
+        if (HAL_GetTick() - t0 > 100) return HAL_TIMEOUT;
+    }
+
+    // save your setup
+    uint32_t cr      = DMA2D->CR;
+    uint32_t opfccr  = DMA2D->OPFCCR;
+    uint32_t oor     = DMA2D->OOR;
+    uint32_t fgpfccr = DMA2D->FGPFCCR;
+    uint32_t fgor    = DMA2D->FGOR;
+
+    // no interrupts from our polled transfer
+    CLEAR_BIT(DMA2D->CR, DMA2D_CR_TCIE | DMA2D_CR_TEIE | DMA2D_CR_CEIE);
+
+    hdma2d_jpeg.Init.Mode         = DMA2D_M2M_PFC;
+    hdma2d_jpeg.Init.ColorMode    = DMA2D_OUTPUT_RGB565;
+    hdma2d_jpeg.Init.OutputOffset = LCD_STRIDE - PARK_W;
+
+    hdma2d_jpeg.LayerCfg[1].InputColorMode    = DMA2D_INPUT_YCBCR;
+    hdma2d_jpeg.LayerCfg[1].ChromaSubSampling = DMA2D_CSS_420;
+    hdma2d_jpeg.LayerCfg[1].InputOffset       = 0;
+    hdma2d_jpeg.LayerCfg[1].AlphaMode         = DMA2D_REPLACE_ALPHA;
+    hdma2d_jpeg.LayerCfg[1].InputAlpha        = 0xFF;
+
+    UG_FillRoundFrame(x-20, y-20, x+260, y+260, 8, BG_COLOR);
+
+    st = HAL_DMA2D_Init(&hdma2d_jpeg);
+    if (st == HAL_OK) st = HAL_DMA2D_ConfigLayer(&hdma2d_jpeg, 1);
+    uint32_t destAddress = (uint32_t)fb[draw_buffer_idx] + (2 * ((y * 800) + x));
+    // (uint32_t)&fb[draw_buffer_idx][y * LCD_STRIDE + x]
+    if (st == HAL_OK) st = HAL_DMA2D_Start(&hdma2d_jpeg, (uint32_t)ycbcr, destAddress, PARK_W, PARK_H);
+    if (st == HAL_OK) st = HAL_DMA2D_PollForTransfer(&hdma2d_jpeg, 100);
+
+    // restore your setup, also after an error
+    DMA2D->OPFCCR  = opfccr;
+    DMA2D->OOR     = oor;
+    DMA2D->FGPFCCR = fgpfccr;
+    DMA2D->FGOR    = fgor;
+    DMA2D->CR      = cr & ~DMA2D_CR_START;
+
+    return st;
+}
+
 /* ========================================================= */
 /* MAIN UI                                                   */
 /* ========================================================= */
@@ -349,7 +422,11 @@ void Cache_Static_Parts(CarState* state){
 void Draw_Dynamic_Parts(CarState* state){
   Widget_DrawSpeedometer(620, 320, state);
   Widget_DrawVBAT(400, 400, state->vbat);
-  Widget_DrawPowertrainGauge(180, 320, state->power);
+  if(state->gear != GEAR_R){
+    Widget_DrawPowertrainGauge(180, 320, state->power);
+  }else{
+    show_frame(park_frame_for_cm(state->park_dist_mm), 60, 200);
+  }
 }
 
 void Widget_DrawPRND(CarState* state, UG_S16 x, UG_S16 y) {
@@ -402,11 +479,22 @@ void Widget_DrawPRND(CarState* state, UG_S16 x, UG_S16 y) {
         break;
     }
 }
+extern const char *BCM_Errors_Explained[];
+extern const char *FLCM_Errors_Explained[];
+extern const char *RLCM_Errors_Explained[];
 
 void Widget_ErrorCodes(CarState* state, UG_S16 x, UG_S16 y){
     UG_FillRoundFrame(x, y, x+300, y+90, 8, C_GRAY);
     UG_SetForecolor(C_WHITE);
     UG_SetBackcolor(C_GRAY);
     UG_FontSelect(&FONT_8X12);
-    UG_PutString(x+10, y+10, "P0300 Multiple Cylinder Misfire\0");
+    for (int i = 0; i < state->error_count; i++){
+      if (state->errors[i] > BCM_OK && state->errors[i] < FLCM_OK) {
+        UG_PutString(x+10, y+10+(i*15), BCM_Errors_Explained[state->errors[i]-BCM_OK]);
+      }else if(state->errors[i] > FLCM_OK && state->errors[i] < RLCM_OK){
+        UG_PutString(x+10, y+10+(i*15), FLCM_Errors_Explained[state->errors[i]-FLCM_OK]);
+      }else if(state->errors[i] > RLCM_OK && state->errors[i] < PSU_OK){
+        UG_PutString(x+10, y+10+(i*15), RLCM_Errors_Explained[state->errors[i]-RLCM_OK]);
+      }
+    }
 }

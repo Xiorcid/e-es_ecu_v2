@@ -22,7 +22,6 @@
 #ifndef __MAIN_H
 #define __MAIN_H
 
-#include "ugui_config.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -35,6 +34,7 @@ extern "C" {
 #include "stdbool.h"
 #include "ugui.h"
 #include <stdint.h>
+#include "string.h"
 /* USER CODE END Includes */
 
 /* Exported types ------------------------------------------------------------*/
@@ -84,26 +84,77 @@ typedef enum {
 } CarType;
 
 typedef enum {
-    GEAR_P,
+    GEAR_P = 0,
     GEAR_R,
     GEAR_N,
-    GEAR_D
+    GEAR_D,
+    GEAR_FAULT
 } Gear;
 
 typedef enum{
     TEST
 } Errors;
+typedef enum{
+    HDL_OFF = 0,
+    HDL_RETRACTED,
+    HDL_ON,
+    HDL_FAULT,
+    HDL_WINK
+} Lights;
+
+typedef enum{
+    DIR_OFF = 0,
+    DIR_RIGHT,
+    DIR_LEFT,
+    TURN_FAULT,
+    HAZARD
+} Turns;
+typedef enum{
+    BCM_OK = 0x10,
+    BCM_COMM_ERR,
+    SHIFT_TO_N_FOR_P,
+    CANT_SWITCH_TO_P_STOP
+}BCM_Errors;
+
+typedef enum{
+    FLCM_OK = 0x20,
+    FLCM_COMM_ERR,
+    HDL_DRV_FAULT
+}FLCM_Errors;
+typedef enum{
+    RLCM_OK = 0x30,
+    RLCM_COMM_ERR,
+    PARKTRONIC_FAILURE
+}RLCM_Errors;
+
+typedef enum{
+    PSU_OK = 0x40,
+    PSU_COMM_ERR
+}PSU_Errors;
+
+typedef enum{
+    LIMP_OFF,
+    LIMP_DRV,
+    LIMP_AUTO
+} Limp_mode;
 
 /* Master State Structure */
 typedef struct {
-    float speed;         
+    uint16_t speed;         
     float power;   
     float vbat;
     bool eco;
+    bool wink;
     bool cruise;
     float cruise_speed;
-    uint8_t gear;          
+    uint8_t gear;  
+    uint8_t hdl_state;
+    uint8_t turn_state;
+    bool hazard_state;        
     uint8_t errors[20];
+    int error_count;
+    uint8_t limp_mode;
+    uint16_t park_dist_mm;
 } CarState;
 
 #define WARN_CHECK_ENGINE 0x01

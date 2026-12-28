@@ -77,6 +77,7 @@ endif
 C_SOURCES =  \
 Core/Src/graphics.c \
 Core/Src/main.c \
+Core/Src/park_frames.c \
 Core/Src/stm32u5xx_hal_msp.c \
 Core/Src/stm32u5xx_it.c \
 Core/Src/syscalls.c \
@@ -98,12 +99,14 @@ Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_gtzc.c \
 Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_i2c.c \
 Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_i2c_ex.c \
 Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_icache.c \
+Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_jpeg.c \
 Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_ltdc.c \
 Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_ltdc_ex.c \
 Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_pwr.c \
 Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_pwr_ex.c \
 Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_rcc.c \
-Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_rcc_ex.c
+Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_rcc_ex.c \
+Utilities/JPEG/jpeg_utils.c
 
 
 CXX_SOURCES = \
@@ -206,7 +209,8 @@ C_INCLUDES =  \
 -IDrivers/CMSIS/Include \
 -IDrivers/CMSIS/Include/ \
 -IDrivers/STM32U5xx_HAL_Driver/Inc \
--IDrivers/STM32U5xx_HAL_Driver/Inc/Legacy
+-IDrivers/STM32U5xx_HAL_Driver/Inc/Legacy \
+-IUtilities/JPEG
 
 
 

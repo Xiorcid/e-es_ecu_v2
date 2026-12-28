@@ -89,6 +89,13 @@ SECTIONS
     *(.rodata*)        /* .rodata* sections (constants, strings, etc.) */
   } >FLASH
 
+    .jpeg_data :
+  {
+      . = ALIGN(32);
+      KEEP(*(.jpeg_data))
+      . = ALIGN(32);
+  } > FLASH
+
   .ARM.extab (READONLY) : /* The READONLY keyword is only supported in GCC11 and later, remove it if using GCC10 or earlier. */
   {
     *(.ARM.extab* .gnu.linkonce.armextab.*)

@@ -18,9 +18,11 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "jpeg_utils_conf.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include <stdint.h>
 #include <string.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -28,6 +30,7 @@
 #include "math.h"
 #include "bitmaps.h"
 #include "graphics.h"
+#include "park_frames.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -43,6 +46,7 @@
 #define RPI_REG_POWER      0x04
 #define RPI_REG_BACKLIGHT  0x86
 
+#define MIN_PARK_DIST_MM  300
 
 #define FB_WIDTH   800
 #define FB_HEIGHT  480
@@ -53,7 +57,8 @@
 
 /* Private macro -------------------------------------------------------------*/
 /* USER CODE BEGIN PM */
-
+#define CONSTRAIN(x, low, high) \
+    ((x) < (low) ? (low) : ((x) > (high) ? (high) : (x)))
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
@@ -66,6 +71,8 @@ FDCAN_HandleTypeDef hfdcan1;
 
 I2C_HandleTypeDef hi2c1;
 
+JPEG_HandleTypeDef hjpeg;
+
 LTDC_HandleTypeDef hltdc;
 
 /* USER CODE BEGIN PV */
@@ -76,6 +83,10 @@ uint16_t fb[2][FB_HEIGHT * FB_WIDTH];
 uint16_t static_bg_buffer[FB_WIDTH*FB_HEIGHT]; // Buffer for static background elements
 bool static_bg_drawn = false;
 bool swap_pending = false;
+
+bool turn_toggle = false;
+bool park_toggle = false;
+uint16_t park_period = 0;
 
 uint8_t draw_buffer_idx = 0; // Used for double buffering
 
@@ -218,6 +229,13 @@ UG_BMP limiter_icon = {
     .colors = BMP_RGB565           // Color format macro used by uGUI
 };
 
+UG_BMP wink_icon = {
+    .p = (void*)icon_popup_wink_63x63, // Pointer to the pixel array
+    .width = 63,                   // Image width in pixels
+    .height = 63,                   // Image height in pixels
+    .bpp = 16,                     // Bits per pixel (16 for RGB565)
+    .colors = BMP_RGB565           // Color format macro used by uGUI
+};
 
 
 UG_BMP static_bg = {
@@ -236,11 +254,32 @@ uint32_t              TxMailbox;
 FDCAN_RxHeaderTypeDef   RxHeader;
 uint8_t               RxData[8];
 
-uint32_t last_can_rx_time;
-
+uint32_t last_bcm_comm, last_esc_comm, last_flcm_comm, last_rlcm_comm, last_psu_comm;
 
 uint8_t can_getdata_tmpl[8] = {0x02, 0x01, 0x0D, 0x0C, 0x05, 0x55, 0x55, 0x55};
 uint8_t can_geterr_tmpl[8] = {0x03, 0x01, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55};
+
+CarState state = {
+  .speed = 0,         
+  .power = 0,   
+  .vbat = 56,
+  .eco = false,
+  .cruise = false,
+  .wink = false,
+  .cruise_speed = 20,
+  .gear = GEAR_FAULT,         
+  .errors = {0},
+  .error_count = 0,
+  .limp_mode = LIMP_OFF
+};
+
+volatile uint32_t rx_count = 0;
+
+const char *BCM_Errors_Explained[] = {"OK", "BCM communication error", "For 'P', shift to 'N' first", "Stop the car for 'P'"};
+const char *FLCM_Errors_Explained[] = {"OK", "FLCM communication error", "Headlight motor driver malfunction"};
+const char *RLCM_Errors_Explained[] = {"OK", "RLCM communication error", "Parking sensor malfunction"};
+int element_count = 0;
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -254,11 +293,15 @@ static void MX_DMA2D_Init(void);
 static void MX_DSIHOST_DSI_Init(void);
 static void MX_FDCAN1_Init(void);
 static void MX_I2C1_Init(void);
+static void MX_JPEG_Init(void);
 /* USER CODE BEGIN PFP */
 void Dashboard_Draw(void);
 void RenderDashboard(CarState* state);
 void Cache_Static_Parts(CarState* state);
 void DMA2D_Config(void);
+bool Add_Error(uint8_t element);
+bool Remove_Error(uint8_t element);
+bool Check_Error(uint8_t element);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -409,6 +452,50 @@ void FB_SetPixel(UG_S16 x, UG_S16 y, UG_COLOR color)
   }
 }
 
+long map(long x, long in_min, long in_max, long out_min, long out_max) {
+  return (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
+}
+
+
+void CAN_Send(uint16_t id, uint8_t data[8]){
+    // Address & Identifier
+  TxHeader.Identifier = id;              // OBD-II Broadcast Request ID
+  TxHeader.IdType = FDCAN_STANDARD_ID;      // 11-bit Standard ID (use FDCAN_EXTENDED_ID for 29-bit)
+  TxHeader.TxFrameType = FDCAN_DATA_FRAME;  // Transmit Data Frame
+  TxHeader.DataLength = FDCAN_DLC_BYTES_8;  // 8 Bytes payload
+
+  // Bitrate & Mode Configuration
+  TxHeader.FDFormat = FDCAN_CLASSIC_CAN;    // Set to FDCAN_FD_CAN if using CAN FD
+  TxHeader.BitRateSwitch = FDCAN_BRS_OFF;   // Turn OFF bitrate switching for standard OBD-II
+  TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+  TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+  TxHeader.MessageMarker = 0; 
+
+  if (HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, data) != HAL_OK) {
+    Error_Handler();
+  }
+}
+
+void CAN_RequestErrors(){
+      // Address & Identifier
+  TxHeader.Identifier = 0x30;              // OBD-II Broadcast Request ID
+  TxHeader.IdType = FDCAN_STANDARD_ID;      // 11-bit Standard ID (use FDCAN_EXTENDED_ID for 29-bit)
+  TxHeader.TxFrameType = FDCAN_REMOTE_FRAME;  // Transmit Data Frame
+  TxHeader.DataLength = FDCAN_DLC_BYTES_8;  // 8 Bytes payload
+
+  // Bitrate & Mode Configuration
+  TxHeader.FDFormat = FDCAN_CLASSIC_CAN;    // Set to FDCAN_FD_CAN if using CAN FD
+  TxHeader.BitRateSwitch = FDCAN_BRS_OFF;   // Turn OFF bitrate switching for standard OBD-II
+  TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+  TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+  TxHeader.MessageMarker = 0; 
+
+  uint8_t data[8] = {0};
+
+  if (HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, data) != HAL_OK) {
+    Error_Handler();
+  }
+}
 /* USER CODE END 0 */
 
 /**
@@ -453,8 +540,11 @@ int main(void)
   MX_DSIHOST_DSI_Init();
   MX_FDCAN1_Init();
   MX_I2C1_Init();
+  MX_JPEG_Init();
   /* USER CODE BEGIN 2 */
   UG_Init(&gui, FB_SetPixel, FB_WIDTH, FB_HEIGHT);
+
+  HAL_GPIO_WritePin(CAN_STBY_GPIO_Port, CAN_STBY_Pin, GPIO_PIN_RESET);
 
   DMA2D_Config();
 
@@ -462,32 +552,24 @@ int main(void)
     Error_Handler();
   }
 
+  FDCAN_FilterTypeDef filter = {0};
+
+  filter.IdType = FDCAN_STANDARD_ID;
+  filter.FilterIndex = 0;
+  filter.FilterType = FDCAN_FILTER_MASK;
+  filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
+
+  filter.FilterID1 = 0x000;
+  filter.FilterID2 = 0x000;
+
+  HAL_FDCAN_ConfigFilter(&hfdcan1, &filter);
+
   if (HAL_FDCAN_Start(&hfdcan1) != HAL_OK) {
     Error_Handler();
   }
-  // Address & Identifier
-  TxHeader.Identifier = 0x7DF;              // OBD-II Broadcast Request ID
-  TxHeader.IdType = FDCAN_STANDARD_ID;      // 11-bit Standard ID (use FDCAN_EXTENDED_ID for 29-bit)
-  TxHeader.TxFrameType = FDCAN_DATA_FRAME;  // Transmit Data Frame
-  TxHeader.DataLength = FDCAN_DLC_BYTES_8;  // 8 Bytes payload
 
-  // Bitrate & Mode Configuration
-  TxHeader.FDFormat = FDCAN_CLASSIC_CAN;    // Set to FDCAN_FD_CAN if using CAN FD
-  TxHeader.BitRateSwitch = FDCAN_BRS_OFF;   // Turn OFF bitrate switching for standard OBD-II
-  TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
-  TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
-  TxHeader.MessageMarker = 0; 
+  HAL_FDCAN_ActivateNotification(&hfdcan1, FDCAN_IT_RX_FIFO0_NEW_MESSAGE, 0);
 
-  CarState state = {
-    .speed = 0,         
-    .power = 0,   
-    .vbat = 56,
-    .eco = false,
-    .cruise = false,
-    .cruise_speed = 20,
-    .gear = GEAR_D,         
-    .errors = {0}
-  };
 
   Cache_Static_Parts(&state);
   /* USER CODE END 2 */
@@ -515,16 +597,64 @@ int main(void)
 
     static uint32_t screen_update_tmr = 0;
     if(HAL_GetTick() - screen_update_tmr >= 50){
-      if (HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) > 1) {
-        if (HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, can_getdata_tmpl) != HAL_OK) {
-            Error_Handler();
-        }
-        if (HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, can_geterr_tmpl) != HAL_OK) {
-            Error_Handler();
+      if(HAL_GetTick() > 1000){
+        // if(HAL_GetTick() - last_esc_comm >= 150)
+        //     Add_Error(ESC_COMM_ERR);
+        // else
+        //     Remove_Error(ESC_COMM_ERR);
+
+        if(HAL_GetTick() - last_flcm_comm >= 150)
+            Add_Error(FLCM_COMM_ERR);
+        else
+            Remove_Error(FLCM_COMM_ERR);
+
+        if(HAL_GetTick() - last_rlcm_comm >= 150)
+            Add_Error(RLCM_COMM_ERR);
+        else
+            Remove_Error(RLCM_COMM_ERR);
+
+        if(HAL_GetTick() - last_psu_comm >= 150)
+            Add_Error(PSU_COMM_ERR);
+        else
+            Remove_Error(PSU_COMM_ERR);
+
+        if (HAL_GetTick() - last_bcm_comm >= 150)
+            Add_Error(BCM_COMM_ERR); 
+        else
+            Remove_Error(BCM_COMM_ERR);
+
+        state.limp_mode = LIMP_OFF;
+
+        for (int i = 0; i < state.error_count; i++) {
+            if ((state.errors[i] & 0x0F) == 0x01) {
+                state.limp_mode = LIMP_AUTO;
+                break;
+            }
         }
       }
+      screen_update_tmr = HAL_GetTick();
     }
 
+
+    static uint32_t turn_tmr = 0;
+    if(HAL_GetTick() - turn_tmr > 667){
+      turn_toggle = !turn_toggle;
+      turn_tmr = HAL_GetTick();
+    }
+
+    static uint32_t park_tmr = 0;
+    if(HAL_GetTick() - park_tmr > 667){
+      park_toggle = !park_toggle;
+      park_tmr = HAL_GetTick();
+    }
+
+    static uint32_t error_tmr = 0;
+    if(HAL_GetTick() - error_tmr > 1500){
+      if (HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) > 1) {
+        CAN_RequestErrors();
+      }
+      error_tmr = HAL_GetTick();
+    }
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -811,7 +941,7 @@ static void MX_FDCAN1_Init(void)
   hfdcan1.Init.DataSyncJumpWidth = 1;
   hfdcan1.Init.DataTimeSeg1 = 1;
   hfdcan1.Init.DataTimeSeg2 = 1;
-  hfdcan1.Init.StdFiltersNbr = 0;
+  hfdcan1.Init.StdFiltersNbr = 1;
   hfdcan1.Init.ExtFiltersNbr = 0;
   hfdcan1.Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
   if (HAL_FDCAN_Init(&hfdcan1) != HAL_OK)
@@ -901,6 +1031,32 @@ static void MX_ICACHE_Init(void)
   /* USER CODE BEGIN ICACHE_Init 2 */
 
   /* USER CODE END ICACHE_Init 2 */
+
+}
+
+/**
+  * @brief JPEG Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_JPEG_Init(void)
+{
+
+  /* USER CODE BEGIN JPEG_Init 0 */
+
+  /* USER CODE END JPEG_Init 0 */
+
+  /* USER CODE BEGIN JPEG_Init 1 */
+
+  /* USER CODE END JPEG_Init 1 */
+  hjpeg.Instance = JPEG;
+  if (HAL_JPEG_Init(&hjpeg) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN JPEG_Init 2 */
+
+  /* USER CODE END JPEG_Init 2 */
 
 }
 
@@ -1008,33 +1164,45 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
-void HAL_FDCAN_RxFifo0MsgPendingCallback(FDCAN_HandleTypeDef *hcan)
+void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
 {
-  if (HAL_FDCAN_GetRxMessage(hcan, FDCAN_RX_FIFO0, &RxHeader, RxData) != HAL_OK){
-    Error_Handler();
-  }
-  if(RxHeader.Identifier == 0x7E8){
-    if(RxData[1] == 0x41){
-      switch(RxData[2]){
-        case 0x0C: // RPM
-          float RPM = (RxData[3] << 8 | RxData[4]) / 4.0f;
-          break;
-        case 0x0D: // Speed
-          uint8_t speed = RxData[3];
-          break;
-        case 0x05: // Coolant Temp
-          int8_t temp = RxData[3] - 40;
-          break;
-      }
-    }else if(RxData[1] == 0x43){
-      if(RxData[0] > 0x02){
-        uint16_t warnings[8];
-        for(uint8_t i = 2; i < RxData[0]; i+=2){
-          warnings[i/2] = (RxData[i] << 8) | RxData[i+1];
-        }
-      }
+  if ((RxFifo0ITs & FDCAN_IT_RX_FIFO0_NEW_MESSAGE) == 0) return;
+
+  // Drain the FIFO, as several frames may be waiting
+  while (HAL_FDCAN_GetRxFifoFillLevel(hfdcan, FDCAN_RX_FIFO0) > 0) {
+    rx_count++;
+    if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &RxHeader, RxData) != HAL_OK) {
+      Error_Handler();
     }
-  last_can_rx_time = HAL_GetTick();
+
+    if (RxHeader.Identifier == 0x12) {          // ESC
+      state.speed = RxData[2];
+      state.power = (uint32_t)RxData[0] | ((uint32_t)RxData[1] << 8);
+      last_esc_comm = HAL_GetTick();
+    } else if (RxHeader.Identifier == 0x25) {   // Parking sensor
+      state.park_dist_mm = (uint32_t)RxData[0]         | ((uint32_t)RxData[1] << 8) |
+                    ((uint32_t)RxData[2] << 16) | ((uint32_t)RxData[3] << 24);
+
+      if(state.park_dist_mm > 2000){
+        park_period = 500;
+      }else if(park_period < MIN_PARK_DIST_MM){
+        park_period = 0;
+      }else{
+        park_period = map(state.park_dist_mm, MIN_PARK_DIST_MM, 2000, 0, 500);
+      }
+
+      last_rlcm_comm = HAL_GetTick();
+    } else if (RxHeader.Identifier == 0x10) {   // Gears
+      state.gear = RxData[0];
+      last_bcm_comm = HAL_GetTick();
+    } else if (RxHeader.Identifier == 0x11) {   // Lights
+      state.hdl_state    = RxData[0];
+      state.turn_state   = RxData[1];
+      if(RxData[2] == 1){
+        state.turn_state = HAZARD;
+      }
+      last_bcm_comm = HAL_GetTick();
+    }
   }
 }
 
@@ -1137,14 +1305,36 @@ void RenderDashboard(CarState* state) {
       if(touch.X > 560 && touch.Y > 75 && touch.X < 623 && touch.Y <138){
         state->eco = !state->eco;
       }
+
+      if(touch.X > 710 && touch.Y > 75 && touch.X < 773 && touch.Y < 138){
+        state->wink = !state->wink;
+      }
     }
 
-    DrawIcon_DMA2D(&turn_left_icon, 0, 1);
-    DrawIcon_DMA2D(&turn_right_icon, 672, 1);
-    DrawIcon_DMA2D(&hazard_icon, 240, 1);
-    DrawIcon_DMA2D(&daylight_icon, 160, 1);
+    if(turn_toggle){
+      switch (state->turn_state) {
+        case DIR_LEFT:
+          DrawIcon_DMA2D(&turn_left_icon, 0, 1);
+          break;
+        case DIR_RIGHT:
+          DrawIcon_DMA2D(&turn_right_icon, 672, 1);
+          break;
+        case HAZARD:
+          DrawIcon_DMA2D(&turn_left_icon, 0, 1);
+          DrawIcon_DMA2D(&turn_right_icon, 672, 1);
+          break;
+      }
+    }
+
+    if(state->hdl_state == HDL_ON){
+      DrawIcon_DMA2D(&daylight_icon, 160, 1);
+    }
+
     DrawIcon_DMA2D(&limiter_icon, 320, 1);
-    DrawIcon_DMA2D(&parking_sensor, 400, 1);
+
+    if(state->gear == GEAR_R && state->park_dist_mm < 2000 && !Check_Error(RLCM_COMM_ERR) && !Check_Error(PARKTRONIC_FAILURE) && park_toggle){
+      DrawIcon_DMA2D(&parking_sensor, 400, 1);
+    }
 
     if(state->cruise){
       DrawIcon_DMA2D(&cruise_active, 400, 75);
@@ -1152,14 +1342,28 @@ void RenderDashboard(CarState* state) {
       DrawIcon_DMA2D(&cruise_set, 400, 75);
     }
 
-    DrawIcon_DMA2D(&low_batt, 480, 75);
+    if(state->vbat <= 52){
+      DrawIcon_DMA2D(&low_batt, 480, 75);
+    }
 
     if(state->eco){
       DrawIcon_DMA2D(&eco_mode, 560, 75);
     }
-    DrawIcon_DMA2D(&limp_red, 640, 75);
+
+    switch (state->limp_mode) {
+      case LIMP_AUTO:
+        DrawIcon_DMA2D(&limp_red, 640, 75);
+        break;
+      case LIMP_DRV:
+        DrawIcon_DMA2D(&limp_yellow, 640, 75);
+        break;
+    }
     
 
+    if(state->wink){
+      DrawIcon_DMA2D(&wink_icon, 710, 75);
+    }
+    
     Widget_DrawPRND(state, 352, 150);
 
     #ifdef INCLUDE_DEBUG_INFO
@@ -1169,7 +1373,68 @@ void RenderDashboard(CarState* state) {
         UG_SetForecolor(C_WHITE);
         UG_PutString(40, 95, tmr_buf);
     #endif
-    // Widget_ErrorCodes(state, 30, 75);
+    
+    Widget_ErrorCodes(state, 30, 75);
+  
+  #ifdef INCLUDE_DEBUG_INFO
+    FDCAN_ProtocolStatusTypeDef ps;
+    FDCAN_ErrorCountersTypeDef ec;
+    HAL_FDCAN_GetProtocolStatus(&hfdcan1, &ps);
+    HAL_FDCAN_GetErrorCounters(&hfdcan1, &ec);
+  
+    char dbg[80];
+    snprintf(dbg, sizeof(dbg), "rx=%lu gear=%u turn=%u errs=%u lec=%lu rec=%lu",
+            (unsigned long)rx_count, (unsigned)state->gear,
+            (unsigned)state->turn_state, (unsigned)state->error_count,
+            (unsigned long)ps.LastErrorCode, (unsigned long)ec.RxErrorCnt);
+    UG_SetForecolor(C_WHITE);
+    UG_PutString(40, 450, dbg);
+  #endif
+}
+
+bool Add_Error(uint8_t element)
+{
+    if (state.error_count >= sizeof(state.errors))
+        return false;
+
+    // Prevent duplicates
+    for (int i = 0; i < state.error_count; i++)
+    {
+        if (state.errors[i] == element)
+            return false;
+    }
+
+    state.errors[state.error_count++] = element;
+
+    return true;
+}
+
+bool Check_Error(uint8_t element){
+  for (int i = 0; i < state.error_count; i++){
+    if (state.errors[i] == element) return true; 
+  }
+  return false;
+}
+
+bool Remove_Error(uint8_t element)
+{
+    for (int i = 0; i < state.error_count; i++)
+    {
+        if (state.errors[i] == element)
+        {
+            // Shift remaining elements left
+            for (int j = i; j < state.error_count - 1; j++)
+            {
+                 state.errors[j] =  state.errors[j + 1];
+            }
+
+            state.errors[--state.error_count] = 0;
+
+            return true;
+        }
+    }
+
+    return false;
 }
 /* USER CODE END 4 */
 
