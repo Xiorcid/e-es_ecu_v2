@@ -18,6 +18,7 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "app_freertos.h"
 #include "jpeg_utils_conf.h"
 
 /* Private includes ----------------------------------------------------------*/
@@ -496,6 +497,36 @@ void CAN_RequestErrors(){
     Error_Handler();
   }
 }
+
+void CPU_Init(){
+    UG_Init(&gui, FB_SetPixel, FB_WIDTH, FB_HEIGHT);
+
+  HAL_GPIO_WritePin(CAN_STBY_GPIO_Port, CAN_STBY_Pin, GPIO_PIN_RESET);
+
+  DMA2D_Config();
+
+  if(SetPanelConfig() != 0){
+    Error_Handler();
+  }
+
+  FDCAN_FilterTypeDef filter = {0};
+
+  filter.IdType = FDCAN_STANDARD_ID;
+  filter.FilterIndex = 0;
+  filter.FilterType = FDCAN_FILTER_MASK;
+  filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
+
+  filter.FilterID1 = 0x000;
+  filter.FilterID2 = 0x000;
+
+  HAL_FDCAN_ConfigFilter(&hfdcan1, &filter);
+
+  if (HAL_FDCAN_Start(&hfdcan1) != HAL_OK) {
+    Error_Handler();
+  }
+
+  Cache_Static_Parts(&state);
+}
 /* USER CODE END 0 */
 
 /**
@@ -542,119 +573,30 @@ int main(void)
   MX_I2C1_Init();
   MX_JPEG_Init();
   /* USER CODE BEGIN 2 */
-  UG_Init(&gui, FB_SetPixel, FB_WIDTH, FB_HEIGHT);
-
-  HAL_GPIO_WritePin(CAN_STBY_GPIO_Port, CAN_STBY_Pin, GPIO_PIN_RESET);
-
-  DMA2D_Config();
-
-  if(SetPanelConfig() != 0){
-    Error_Handler();
-  }
-
-  FDCAN_FilterTypeDef filter = {0};
-
-  filter.IdType = FDCAN_STANDARD_ID;
-  filter.FilterIndex = 0;
-  filter.FilterType = FDCAN_FILTER_MASK;
-  filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
-
-  filter.FilterID1 = 0x000;
-  filter.FilterID2 = 0x000;
-
-  HAL_FDCAN_ConfigFilter(&hfdcan1, &filter);
-
-  if (HAL_FDCAN_Start(&hfdcan1) != HAL_OK) {
-    Error_Handler();
-  }
-
-  HAL_FDCAN_ActivateNotification(&hfdcan1, FDCAN_IT_RX_FIFO0_NEW_MESSAGE, 0);
-
-
-  Cache_Static_Parts(&state);
+  CPU_Init();
   /* USER CODE END 2 */
+
+  /* Init scheduler */
+  osKernelInitialize();
+  /* Call init function for freertos objects (in app_freertos.c) */
+  MX_FREERTOS_Init();
+
+  /* Start scheduler */
+  osKernelStart();
+
+  /* We should never get here as control is now taken by the scheduler */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    if (!swap_pending){
-        RenderDashboard(&state);
-
-        HAL_LTDC_SetAddress_NoReload(&hltdc, (uint32_t)fb[draw_buffer_idx], 0);
-        
-        swap_pending = 1;
-        HAL_LTDC_Reload(&hltdc, LTDC_RELOAD_VERTICAL_BLANKING);
-
-        if (state.power < 1000) {
-            state.power += 25;
-            state.speed += 1;
-        } else {
-            state.power = 0;
-            state.speed = 0;
-        }
-    }
-
-    static uint32_t screen_update_tmr = 0;
-    if(HAL_GetTick() - screen_update_tmr >= 50){
-      if(HAL_GetTick() > 1000){
-        // if(HAL_GetTick() - last_esc_comm >= 150)
-        //     Add_Error(ESC_COMM_ERR);
-        // else
-        //     Remove_Error(ESC_COMM_ERR);
-
-        if(HAL_GetTick() - last_flcm_comm >= 150)
-            Add_Error(FLCM_COMM_ERR);
-        else
-            Remove_Error(FLCM_COMM_ERR);
-
-        if(HAL_GetTick() - last_rlcm_comm >= 150)
-            Add_Error(RLCM_COMM_ERR);
-        else
-            Remove_Error(RLCM_COMM_ERR);
-
-        if(HAL_GetTick() - last_psu_comm >= 150)
-            Add_Error(PSU_COMM_ERR);
-        else
-            Remove_Error(PSU_COMM_ERR);
-
-        if (HAL_GetTick() - last_bcm_comm >= 150)
-            Add_Error(BCM_COMM_ERR); 
-        else
-            Remove_Error(BCM_COMM_ERR);
-
-        state.limp_mode = LIMP_OFF;
-
-        for (int i = 0; i < state.error_count; i++) {
-            if ((state.errors[i] & 0x0F) == 0x01) {
-                state.limp_mode = LIMP_AUTO;
-                break;
-            }
-        }
-      }
-      screen_update_tmr = HAL_GetTick();
-    }
+    // static uint32_t park_tmr = 0;
+    // if(HAL_GetTick() - park_tmr > 667){
+    //   park_toggle = !park_toggle;
+    //   park_tmr = HAL_GetTick();
+    // }
 
 
-    static uint32_t turn_tmr = 0;
-    if(HAL_GetTick() - turn_tmr > 667){
-      turn_toggle = !turn_toggle;
-      turn_tmr = HAL_GetTick();
-    }
-
-    static uint32_t park_tmr = 0;
-    if(HAL_GetTick() - park_tmr > 667){
-      park_toggle = !park_toggle;
-      park_tmr = HAL_GetTick();
-    }
-
-    static uint32_t error_tmr = 0;
-    if(HAL_GetTick() - error_tmr > 1500){
-      if (HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) > 1) {
-        CAN_RequestErrors();
-      }
-      error_tmr = HAL_GetTick();
-    }
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -1166,43 +1108,53 @@ static void MX_GPIO_Init(void)
 /* USER CODE BEGIN 4 */
 void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
 {
-  if ((RxFifo0ITs & FDCAN_IT_RX_FIFO0_NEW_MESSAGE) == 0) return;
+  FDCAN_RxHeaderTypeDef header;
+  CANMessage_t msg;
 
-  // Drain the FIFO, as several frames may be waiting
-  while (HAL_FDCAN_GetRxFifoFillLevel(hfdcan, FDCAN_RX_FIFO0) > 0) {
-    rx_count++;
-    if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &RxHeader, RxData) != HAL_OK) {
-      Error_Handler();
-    }
+  if (RxFifo0ITs & FDCAN_IT_RX_FIFO0_NEW_MESSAGE){
+    while (HAL_FDCAN_GetRxFifoFillLevel(hfdcan, FDCAN_RX_FIFO0) > 0){
+      if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &header, msg.data) == HAL_OK){
+        rx_count++;
 
-    if (RxHeader.Identifier == 0x12) {          // ESC
-      state.speed = RxData[2];
-      state.power = (uint32_t)RxData[0] | ((uint32_t)RxData[1] << 8);
-      last_esc_comm = HAL_GetTick();
-    } else if (RxHeader.Identifier == 0x25) {   // Parking sensor
-      state.park_dist_mm = (uint32_t)RxData[0]         | ((uint32_t)RxData[1] << 8) |
-                    ((uint32_t)RxData[2] << 16) | ((uint32_t)RxData[3] << 24);
+        msg.id = header.Identifier;
+        msg.dlc = header.DataLength;
 
-      if(state.park_dist_mm > 2000){
-        park_period = 500;
-      }else if(park_period < MIN_PARK_DIST_MM){
-        park_period = 0;
+        osMessageQueuePut(CANQueueHandle, &msg, 0, 0);
       }else{
-        park_period = map(state.park_dist_mm, MIN_PARK_DIST_MM, 2000, 0, 500);
+        break;
       }
-
-      last_rlcm_comm = HAL_GetTick();
-    } else if (RxHeader.Identifier == 0x10) {   // Gears
-      state.gear = RxData[0];
-      last_bcm_comm = HAL_GetTick();
-    } else if (RxHeader.Identifier == 0x11) {   // Lights
-      state.hdl_state    = RxData[0];
-      state.turn_state   = RxData[1];
-      if(RxData[2] == 1){
-        state.turn_state = HAZARD;
-      }
-      last_bcm_comm = HAL_GetTick();
     }
+  }
+}
+
+void DecodeCAN(CANMessage_t *msg){
+  if (msg->id == 0x12) {          // ESC
+    state.speed = msg->data[2];
+    state.power = (uint32_t)msg->data[0] | ((uint32_t)msg->data[1] << 8);
+    last_esc_comm = HAL_GetTick();
+  } else if (msg->id == 0x25) {   // Parking sensor
+    state.park_dist_mm = (uint32_t)msg->data[0]         | ((uint32_t)msg->data[1] << 8) |
+                  ((uint32_t)msg->data[2] << 16) | ((uint32_t)msg->data[3] << 24);
+
+    if(state.park_dist_mm > 2000){
+      park_period = 500;
+    }else if(park_period < MIN_PARK_DIST_MM){
+      park_period = 0;
+    }else{
+      park_period = map(state.park_dist_mm, MIN_PARK_DIST_MM, 2000, 0, 500);
+    }
+
+    last_rlcm_comm = HAL_GetTick();
+  } else if (msg->id == 0x10) {   // Gears
+    state.gear = msg->data[0];
+    last_bcm_comm = HAL_GetTick();
+  } else if (msg->id == 0x11) {   // Lights
+    state.hdl_state    = msg->data[0];
+    state.turn_state   = msg->data[1];
+    if(msg->data[2] == 1){
+      state.turn_state = HAZARD;
+    }
+    last_bcm_comm = HAL_GetTick();
   }
 }
 
@@ -1436,7 +1388,129 @@ bool Remove_Error(uint8_t element)
 
     return false;
 }
+
+void StartDefaultTask(void *argument)
+{
+  /* USER CODE BEGIN StartDefaultTask */
+  for (;;)
+  {
+    if (!swap_pending){
+        RenderDashboard(&state);
+
+        HAL_LTDC_SetAddress_NoReload(&hltdc, (uint32_t)fb[draw_buffer_idx], 0);
+        
+        swap_pending = 1;
+        HAL_LTDC_Reload(&hltdc, LTDC_RELOAD_VERTICAL_BLANKING);
+
+        if (state.power < 1000) {
+            state.power += 25;
+            state.speed += 1;
+        } else {
+            state.power = 0;
+            state.speed = 0;
+        }
+    }else{
+      osDelay(1);
+    }
+  }
+  /* USER CODE END StartDefaultTask */
+}
+
+void StartScreenTask(void *argument){
+  for (;;){
+    osDelay(50);
+    if(HAL_GetTick() > 1000){
+      // if(HAL_GetTick() - last_esc_comm >= 150)
+      //     Add_Error(ESC_COMM_ERR);
+      // else
+      //     Remove_Error(ESC_COMM_ERR);
+
+      if(HAL_GetTick() - last_flcm_comm >= 150)
+          Add_Error(FLCM_COMM_ERR);
+      else
+          Remove_Error(FLCM_COMM_ERR);
+
+      if(HAL_GetTick() - last_rlcm_comm >= 150)
+          Add_Error(RLCM_COMM_ERR);
+      else
+          Remove_Error(RLCM_COMM_ERR);
+
+      if(HAL_GetTick() - last_psu_comm >= 150)
+          Add_Error(PSU_COMM_ERR);
+      else
+          Remove_Error(PSU_COMM_ERR);
+
+      if (HAL_GetTick() - last_bcm_comm >= 150)
+          Add_Error(BCM_COMM_ERR); 
+      else
+          Remove_Error(BCM_COMM_ERR);
+
+      state.limp_mode = LIMP_OFF;
+
+      for (int i = 0; i < state.error_count; i++) {
+          if ((state.errors[i] & 0x0F) == 0x01) {
+              state.limp_mode = LIMP_AUTO;
+              break;
+          }
+      }
+    }
+  }
+}
+
+void TurnToggleTask(void *argument){
+  for(;;){
+    turn_toggle = !turn_toggle;
+    osDelay(667);
+  }
+}
+
+void PollForDTC(void *argument){
+  for(;;){
+    if (HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) > 1) {
+      CAN_RequestErrors();
+    }
+    osDelay(1500);
+  }
+}
+
+void StartDecodeTask(void *argument){
+  CANMessage_t msg;
+
+  for (;;){
+    if (osMessageQueueGet(CANQueueHandle, &msg, NULL, osWaitForever) == osOK){
+      DecodeCAN(&msg);
+    }
+  }
+}
+
+void CANStartTask(void *argument){
+  if(HAL_FDCAN_ActivateNotification(&hfdcan1, FDCAN_IT_RX_FIFO0_NEW_MESSAGE, 0) != HAL_OK)
+    Error_Handler();
+  osThreadExit();
+}
 /* USER CODE END 4 */
+
+/**
+  * @brief  Period elapsed callback in non blocking mode
+  * @note   This function is called  when TIM6 interrupt took place, inside
+  * HAL_TIM_IRQHandler(). It makes a direct call to HAL_IncTick() to increment
+  * a global variable "uwTick" used as application time base.
+  * @param  htim : TIM handle
+  * @retval None
+  */
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+  /* USER CODE BEGIN Callback 0 */
+
+  /* USER CODE END Callback 0 */
+  if (htim->Instance == TIM6)
+  {
+    HAL_IncTick();
+  }
+  /* USER CODE BEGIN Callback 1 */
+
+  /* USER CODE END Callback 1 */
+}
 
 /**
   * @brief  This function is executed in case of error occurrence.

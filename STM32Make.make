@@ -75,10 +75,12 @@ endif
 ######################################
 # C sources
 C_SOURCES =  \
+Core/Src/app_freertos.c \
 Core/Src/graphics.c \
 Core/Src/main.c \
 Core/Src/park_frames.c \
 Core/Src/stm32u5xx_hal_msp.c \
+Core/Src/stm32u5xx_hal_timebase_tim.c \
 Core/Src/stm32u5xx_it.c \
 Core/Src/syscalls.c \
 Core/Src/sysmem.c \
@@ -106,6 +108,19 @@ Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_pwr.c \
 Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_pwr_ex.c \
 Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_rcc.c \
 Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_rcc_ex.c \
+Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_tim.c \
+Drivers/STM32U5xx_HAL_Driver/Src/stm32u5xx_hal_tim_ex.c \
+Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.c \
+Middlewares/Third_Party/FreeRTOS/Source/croutine.c \
+Middlewares/Third_Party/FreeRTOS/Source/event_groups.c \
+Middlewares/Third_Party/FreeRTOS/Source/list.c \
+Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM33_NTZ/non_secure/port.c \
+Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM33_NTZ/non_secure/portasm.c \
+Middlewares/Third_Party/FreeRTOS/Source/portable/MemMang/heap_4.c \
+Middlewares/Third_Party/FreeRTOS/Source/queue.c \
+Middlewares/Third_Party/FreeRTOS/Source/stream_buffer.c \
+Middlewares/Third_Party/FreeRTOS/Source/tasks.c \
+Middlewares/Third_Party/FreeRTOS/Source/timers.c \
 Utilities/JPEG/jpeg_utils.c
 
 
@@ -210,6 +225,10 @@ C_INCLUDES =  \
 -IDrivers/CMSIS/Include/ \
 -IDrivers/STM32U5xx_HAL_Driver/Inc \
 -IDrivers/STM32U5xx_HAL_Driver/Inc/Legacy \
+-IMiddlewares/Third_Party/CMSIS/RTOS2/Include/ \
+-IMiddlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/ \
+-IMiddlewares/Third_Party/FreeRTOS/Source/include/ \
+-IMiddlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM33_NTZ/non_secure/ \
 -IUtilities/JPEG
 
 
